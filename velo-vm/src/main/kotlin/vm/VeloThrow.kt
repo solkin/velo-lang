@@ -9,4 +9,9 @@ package vm
  * carries the user's own `Error` record. Unlike [HaltException], it is
  * catchable.
  */
-class VeloThrow(val error: Record, override val message: String?) : RuntimeException(message)
+class VeloThrow(
+    val error: Record,
+    override val message: String?,
+    /** The raised error's `kind`, so a dump can name it without re-reading the record. */
+    val kind: String? = null,
+) : RuntimeException(message)

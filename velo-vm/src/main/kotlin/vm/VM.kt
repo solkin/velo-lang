@@ -12,6 +12,7 @@ import vm.actors.ActorRuntime
 import vm.actors.CooperativeDispatcherFactory
 import vm.actors.DispatcherFactory
 import vm.actors.PumpDispatcher
+import vm.records.PtrRecord
 import java.io.PrintStream
 
 class VM(
@@ -113,8 +114,13 @@ private fun printError(ex: Throwable, op: Op, frame: Frame, stack: Stack<Frame>,
     out.println("║                      RUNTIME ERROR                           ║")
     out.println("╚══════════════════════════════════════════════════════════════╝")
     out.println()
-    out.println("  Error:     ${ex.javaClass.simpleName}")
-    out.println("  Message:   ${ex.message ?: "No message"}")
+    // A Velo-level failure reports as the Velo error it is — kind on one row, text
+    // on the other; only a genuine host fault falls back to the JVM class name.
+    // VeloThrow's own message is the "kind: text" pair, so drop the repeated kind.
+    val kind = (ex as? VeloThrow)?.kind
+    val message = ex.message ?: "No message"
+    out.println("  Error:     ${kind ?: ex.javaClass.simpleName}")
+    out.println("  Message:   ${if (kind != null) message.removePrefix("$kind: ") else message}")
     out.println("  Op: ${op.javaClass.simpleName}")
     out.println("  Address:   ${frame.pc}")
     out.println()
@@ -122,18 +128,14 @@ private fun printError(ex: Throwable, op: Op, frame: Frame, stack: Stack<Frame>,
     // Print stack trace
     out.println("┌─ Call Stack ─────────────────────────────────────────────────┐")
     
+    // The failing frame is the top of the stack — walk it from there down, rather
+    // than printing it separately and then again as the stack's first entry.
     var depth = 0
-    // First print current frame
-    printFrameInfo(frame, depth, out)
-    depth++
-    
-    // Then print rest of the stack
     while (!stack.empty()) {
-        val f = stack.pop()
-        printFrameInfo(f, depth, out)
+        printFrameInfo(stack.pop(), depth, out)
         depth++
     }
-    
+
     out.println("└──────────────────────────────────────────────────────────────┘")
     out.println()
 }
@@ -142,7 +144,10 @@ private fun printFrameInfo(frame: Frame, depth: Int, out: PrintStream) {
     val indent = "  " + "│ ".repeat(depth)
     val marker = if (depth == 0) "→" else "↳"
     
-    out.println("$indent$marker Frame at address ${frame.pc}")
+    // Name the frame, not just where it stopped: every level printing only a `pc`
+    // reads as the same frame repeated.
+    val name = if (frame.num >= 0) "Frame #${frame.num}" else "Frame"
+    out.println("$indent$marker $name at address ${frame.pc}")
     
     // Variables (show up to 5)
     if (!frame.vars.empty()) {
@@ -182,6 +187,9 @@ private fun printFrameInfo(frame: Frame, depth: Int, out: PrintStream) {
  * are rendered through toString; everything else is shown by kind.
  */
 private fun renderValue(rec: Record, limit: Int): String {
+    // A pointer is shown by kind — dereferencing one to render it would raise on
+    // exactly the null that is most worth seeing in a dump.
+    if (rec is PtrRecord) return if (rec.isNull()) "null" else "ptr"
     val value = try { rec.get<Any>() } catch (_: Exception) { "?" }
     val text = when (value) {
         is Number, is Boolean, is Char, is String, is Unit -> value.toString()

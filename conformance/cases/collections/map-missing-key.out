@@ -1,0 +1,12 @@
+ok key absent
+ok get miss null
+ok getOrDefault miss
+ok hit still works
+ok index miss kind
+ok index miss caught
+ok index miss message
+ok at miss kind
+ok accumulate miss kind
+ok recovered put
+ok len after recovery
+ok deref miss kind

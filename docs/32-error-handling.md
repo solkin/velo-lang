@@ -41,7 +41,7 @@ top-level `let`). The runtime uses these kinds:
 | Constant | `kind` | Raised by |
 |---|---|---|
 | `ERR_ARITHMETIC` | `"arithmetic"` | division or remainder by zero |
-| `ERR_BOUNDS` | `"bounds"` | array / string index out of range |
+| `ERR_BOUNDS` | `"bounds"` | array / string index out of range, or a missing `dict` / `Map` key |
 | `ERR_NULL` | `"null"` | null pointer dereference |
 | `ERR_NATIVE` | `"native"` | a native (host) call threw |
 | `ERR_ACTOR` | `"actor"` | an actor failed, surfaced through `await` |
@@ -79,6 +79,24 @@ try {
     term.println(e.kind)        # bounds
 }
 ```
+
+Reading a `dict` key that was never set is the same failure — indexing a
+collection outside what it holds:
+
+```velo
+dict[str:int] counts = new dict[str:int]{}
+
+try {
+    counts["ada"] = counts["ada"] + 1   # ERR_BOUNDS — "ada" is not there yet
+} catch (Error e) {
+    term.println(e.kind)                # bounds
+}
+```
+
+Rather than catch it, reach for the accessor that expects an absent key —
+`counts.getOrDefault("ada", 0)`, `counts.get(k)` (a `ptr[V]`, `null` when
+absent) or a `counts.key(k)` guard. See
+[Dictionaries → Missing keys](10-dictionaries.md#missing-keys).
 
 The caught type is always `Error`. `try`/`catch` is a statement — it produces no
 value (unlike `if`, which can be an expression). A `try` with no error simply

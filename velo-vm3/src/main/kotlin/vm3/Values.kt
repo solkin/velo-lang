@@ -5,7 +5,15 @@ import core.Op
 import core.SerializedFrame
 
 internal object Uninitialized
-internal object NullPointerValue
+
+/**
+ * The `null` pointer literal. It implements [VPointer] so that reading or writing
+ * through it is a null dereference (ERR_NULL) rather than an internal type error.
+ */
+internal object NullPointerValue : VPointer {
+    override fun get(): Any? = throw NullPointerException("Dereferencing null pointer")
+    override fun set(value: Any?) = throw NullPointerException("Cannot assign through null pointer")
+}
 
 /** Fused superinstruction codes (kept above the 0x00..0xFF opcode range). */
 internal const val OP_GT_IF = 0x100

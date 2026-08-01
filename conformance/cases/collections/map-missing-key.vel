@@ -1,0 +1,67 @@
+# dict / Map: reading a key that was never set is a catchable ERR_BOUNDS Error,
+# not an internal VM failure. get()/getOrDefault()/key() stay non-throwing.
+Terminal term = new Terminal()
+func ck(str name, bool cond) void {
+    if (cond) { term.println("ok " + name) } else { term.println("FAIL " + name) }
+}
+
+dict[str:int] m = new dict[str:int]{}
+m["a"] = 1
+
+# --- the safe accessors never throw ---
+ck("key absent", m.key("zzz") == false)
+ck("get miss null", m.get("zzz") == null)
+ck("getOrDefault miss", m.getOrDefault("zzz", 99) == 99)
+ck("hit still works", m["a"] == 1)
+
+# --- indexing a missing key: catchable, kind ERR_BOUNDS ---
+str kind = "none"
+str msg = ""
+try {
+    int v = m["zzz"]
+    kind = "no-throw"
+} catch (Error e) {
+    kind = e.kind
+    msg = e.message
+}
+ck("index miss kind", kind == ERR_BOUNDS)
+ck("index miss caught", kind != "none")
+# The message describes the failure rather than leaking a VM internal; its exact
+# wording is stdlib text, so pin only the stable prefix.
+ck("index miss message", msg.sub(0, 13) == "key not found")
+
+# --- at() reports the same failure: operator [] is defined as at() ---
+kind = "none"
+try {
+    int v = m.at("zzz")
+    kind = "no-throw"
+} catch (Error e) {
+    kind = e.kind
+}
+ck("at miss kind", kind == ERR_BOUNDS)
+
+# --- a miss inside a read-modify-write, the natural word-count shape ---
+kind = "none"
+try {
+    m["zzz"] = m["zzz"] + 1
+    kind = "no-throw"
+} catch (Error e) {
+    kind = e.kind
+}
+ck("accumulate miss kind", kind == ERR_BOUNDS)
+
+# --- execution continues normally after a caught miss ---
+m["zzz"] = m.getOrDefault("zzz", 0) + 1
+ck("recovered put", m["zzz"] == 1)
+ck("len after recovery", m.len == 2)
+
+# --- dereferencing a get() miss is a null dereference, not an internal error ---
+kind = "none"
+try {
+    ptr[int] p = m.get("nope")
+    int v = p.val()
+    kind = "no-throw"
+} catch (Error e) {
+    kind = e.kind
+}
+ck("deref miss kind", kind == ERR_NULL)

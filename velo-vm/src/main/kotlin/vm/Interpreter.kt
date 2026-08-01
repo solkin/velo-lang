@@ -49,10 +49,13 @@ object Interpreter {
         }
 
         is Op.Push -> {
-            // NullPtr is the serializable null-pointer literal; materialise
-            // the VM's record for it so pointer ops and equality see one value.
-            val value = if (op.value === NullPtr) PtrRecord.Null else op.value
-            ctx.currentFrame().subs.push(ValueRecord(value))
+            // NullPtr is the serializable null-pointer literal; materialise the
+            // VM's record for it so pointer ops and equality see one value. It is
+            // pushed bare, exactly as PtrNew pushes a real pointer — wrapping it
+            // in a ValueRecord would hide it from PtrLoad/PtrStore, which would
+            // then report an internal type error instead of a null dereference.
+            val value = op.value
+            ctx.currentFrame().subs.push(if (value === NullPtr) PtrRecord.Null else ValueRecord(value))
             pc + 1
         }
 
@@ -108,7 +111,8 @@ object Interpreter {
 
         is Op.Throw -> {
             val err = ctx.currentFrame().subs.pop()
-            throw VeloThrow(err, errorText(err, ctx))
+            val fields = errorFields(err, ctx)
+            throw VeloThrow(err, fields?.let { (kind, message) -> "$kind: $message" }, fields?.first)
         }
 
         /*
@@ -685,19 +689,19 @@ object Interpreter {
     }
 
     /**
-     * Best-effort "kind: message" rendered from an `Error` record, so an uncaught
-     * `throw` (and an actor failure crossing `await`) carries a readable message
-     * instead of the carrier's class name. Null if the value is not a recognisable
-     * Error — diagnostics must never fail.
+     * Best-effort `kind` and `message` read off an `Error` record, so an uncaught
+     * `throw` (and an actor failure crossing `await`) carries readable text instead
+     * of the carrier's class name. Null if the value is not a recognisable Error —
+     * diagnostics must never fail.
      */
-    private fun errorText(err: Record, ctx: VMContext): String? {
+    private fun errorFields(err: Record, ctx: VMContext): Pair<String, String>? {
         val info = ctx.errorClassFrameNum?.let { ctx.dataClasses[it] } ?: return null
         if (err !is RefRecord || err.kind != RefKind.CLASS) return null
         return try {
             val frame = err.get<Frame>(ctx)
             val kind = frame.vars.get(info.fields[0].index).getString()
             val message = frame.vars.get(info.fields[1].index).getString()
-            "$kind: $message"
+            kind to message
         } catch (_: Throwable) {
             null
         }

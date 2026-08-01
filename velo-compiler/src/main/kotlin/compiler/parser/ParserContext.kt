@@ -33,8 +33,17 @@ class ParserContext(
      */
     val autoImports: MutableSet<String> = linkedSetOf()
 
+    /**
+     * Every [requireModule] call in order, repeats included. [autoImports] answers
+     * *what* to prepend; this answers *who asked* — the parser brackets a module's
+     * sub-parse against this list to learn that module's own dependencies, which
+     * must be compiled ahead of it.
+     */
+    val moduleRequests: MutableList<String> = mutableListOf()
+
     fun requireModule(module: String) {
         autoImports.add(module)
+        moduleRequests.add(module)
     }
 
     // ---- namespaced imports (`import "x" as ns`) ----

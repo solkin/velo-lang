@@ -177,15 +177,21 @@ class FuncValue(val frame: FrameSpec, val captured: Frame)
  */
 class Instance(val scope: Frame, val frameNum: Int)
 
-/** The `nullptr` literal value. */
-object NullPtrValue {
-    override fun toString() = "nullptr"
-}
-
 /** A pointer: a mutable cell the program can read through and write through. */
 sealed interface Ptr {
     fun get(): Any?
     fun set(value: Any?)
+}
+
+/**
+ * The `nullptr` literal value — a pointer that refers to nothing. It is a [Ptr]
+ * so that reading or writing through it is a null dereference (ERR_NULL) rather
+ * than an internal type error.
+ */
+object NullPtrValue : Ptr {
+    override fun get(): Any? = throw NullPointerException("Dereferencing null pointer")
+    override fun set(value: Any?) = throw NullPointerException("Cannot assign through null pointer")
+    override fun toString() = "nullptr"
 }
 
 /** `ptr.new(v)` — a standalone boxed cell. */

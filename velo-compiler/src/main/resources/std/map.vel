@@ -92,10 +92,17 @@ class Map[K, V]() {
         };
     };
 
-    # The value under the key; dereferences null on a missing key —
-    # check with key() or use getOrDefault() when unsure.
+    # The value under the key; raises ERR_BOUNDS on a missing key — check with
+    # key() or use get()/getOrDefault() when unsure. This is also what `d[key]`
+    # and `Map[K, V]` indexing do, so a missing key is a catchable Error rather
+    # than a null dereference. The key itself cannot go in the message: K is an
+    # erased type parameter, and only `str`-typed values have `.str()`.
     func at(K key) V {
-        return get(key).val();
+        ptr[V] found = get(key);
+        if (found == null) {
+            throw new Error(ERR_BOUNDS, "key not found; check with key() or use get()/getOrDefault()");
+        };
+        return found.val();
     };
 
     func putInternal(K key, V value) void {

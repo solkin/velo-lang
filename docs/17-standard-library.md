@@ -203,8 +203,9 @@ ages.put("Charlie", 35)
 ### Lookup
 
 ```velo
-# operator [] returns V directly
+# operator [] returns V directly — it is at(), and raises on a missing key
 int age = ages["Alice"]  # 30
+int same = ages.at("Alice")  # 30 — [] is defined as at()
 
 # get() returns ptr[V] — null if key is not found
 ptr[int] val = ages.get("Alice")
@@ -214,6 +215,21 @@ if (val != null) {
 
 # getOrDefault() returns V directly, with a fallback
 int eveAge = ages.getOrDefault("Eve", 0)  # 0
+```
+
+`ages["Eve"]` and `ages.at("Eve")` raise an `Error` with kind `ERR_BOUNDS` when
+the key is absent — a missing key is out of range the same way `a[9]` is on a
+two-element array. It is catchable like any other
+[error](32-error-handling.md), but the accessors above are the direct way to
+handle a key that may not be there:
+
+```velo
+Map[str, int] counts = new Map[str, int]()
+
+# not this — it raises ERR_BOUNDS the first time a word is seen
+# counts[word] = counts[word] + 1
+
+counts[word] = counts.getOrDefault(word, 0) + 1
 ```
 
 ### Checking and Conditional Insert

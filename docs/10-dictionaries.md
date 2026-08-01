@@ -27,6 +27,38 @@ str value = d[1]  # "a"
 d[3] = "c"  # Add/change
 ```
 
+## Missing Keys
+
+Reading a key that was never set raises an [`Error`](32-error-handling.md) with
+kind `ERR_BOUNDS` — a key the dict does not hold is out of range the same way
+`a[9]` is on a two-element array. Writing a new key is always fine; it is only
+reading that requires the key to be there.
+
+```velo
+dict[str:int] counts = new dict[str:int]{}
+
+counts["ada"]                                 # ERR_BOUNDS — never set
+counts["ada"] = 1                             # fine: a write creates the key
+```
+
+Use the accessor that expects an absent key rather than catching the error:
+
+```velo
+counts.key(word)                              # bool — is it there?
+counts.getOrDefault(word, 0)                  # the value, or a fallback
+counts.get(word)                              # ptr[V] — null when absent
+```
+
+This matters most in the accumulate-into-a-dict shape, where the first sighting
+of a key would otherwise fail:
+
+```velo
+# not this — it raises the first time a word is seen
+# counts[word] = counts[word] + 1
+
+counts[word] = counts.getOrDefault(word, 0) + 1
+```
+
 ## Dictionary Methods
 
 ### `len` — Number of Elements
