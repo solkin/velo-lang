@@ -13,7 +13,7 @@ class AddressOfParselet : PrefixParselet {
         // binds below the postfix ops (call/index/property, precedence INDEX) so
         // they attach to it — `&a[i]` is `&(a[i])`, not `(&a)[i]` — but above the
         // binary operators, so `&a + b` stays `(&a) + b`.
-        val target = parser.parseExpression(Precedence.MULTIPLICATIVE)
+        val target = parser.parseExpression(Precedence.UNARY)
         return AddressOfNode(target)
     }
 }

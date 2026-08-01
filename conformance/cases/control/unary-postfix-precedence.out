@@ -1,0 +1,17 @@
+ok not property
+ok not method
+ok not dict key
+ok not missing key
+ok not index
+ok not chained method
+ok neg method
+ok neg property
+ok neg index
+ok neg then mul
+ok neg then add
+ok not then and
+ok not then eq
+ok double neg
+ok double not
+ok addr of index
+ok deref then add

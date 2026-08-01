@@ -170,11 +170,15 @@ binds tighter than additive); `a == b && c == d` parses as `(a == b) && (c == d)
 | 7 | `==` `!=` `<` `>` `<=` `>=` | comparison | left |
 | 10 | `+` `-` | additive | left |
 | 20 | `*` `/` `%` | multiplicative | left |
+| 25 | `-` `!` `&` `*` (prefix) | unary: negate, not, address-of, deref | right |
 | 30 | `(…)` `[…]` `.` `{…}` | call, index, property, apply | left |
-| 40 | `-` `!` `&` `*` (prefix) | unary: negate, not, address-of, deref | right |
 
 Notes:
 
+- **Prefix unary binds looser than the postfix chain**, as in C/Java/Kotlin: the
+  operand of `-` `!` `&` `*` is the whole `postfix` production, so `!d.key(k)`
+  is `!(d.key(k))`, `-p.get()` is `-(p.get())` and `&a[i]` is `&(a[i])`. It
+  still binds tighter than every binary operator, so `-a * b` is `(-a) * b`.
 - **`&&`/`||` are logical with short-circuit; `&`/`|`/`^` are bitwise** on ints
   (and `&`/`|` also short-circuit on bools, kept as aliases). Prefer `&&`/`||`.
 - **`..`** (range) is not a general operator — it appears only in `for i in a..b`.

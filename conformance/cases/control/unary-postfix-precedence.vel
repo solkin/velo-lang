@@ -1,0 +1,45 @@
+# Prefix unary (-, !, &, *) binds LOOSER than the postfix chain (call, index,
+# property), as in C/Java/Kotlin: `!d.key(k)` is `!(d.key(k))`, never `(!d).key(k)`.
+# It still binds tighter than every binary operator, so `-a * b` is `(-a) * b`.
+Terminal term = new Terminal()
+func ck(str name, bool cond) void {
+    if (cond) { term.println("ok " + name) } else { term.println("FAIL " + name) }
+}
+
+class Box(bool flag, int value) {
+    func get() int { return 5 }
+    func on() bool { return true }
+}
+
+func no() bool { return false }
+
+Box b = new Box(false, 7)
+dict[str:bool] d = new dict[str:bool]{"a": true}
+array[bool] flags = new array[bool]{false, true}
+array[int] nums = new array[int]{10, 20, 30}
+
+# `!` over a postfix chain.
+ck("not property", !b.flag)
+ck("not method", !no())
+ck("not dict key", (!d.key("a")) == false)
+ck("not missing key", !d.key("z"))
+ck("not index", !flags[0])
+ck("not chained method", (!b.on()) == false)
+
+# `-` over a postfix chain.
+ck("neg method", -b.get() == 0 - 5)
+ck("neg property", -b.value == 0 - 7)
+ck("neg index", -nums[1] == 0 - 20)
+
+# Unary still binds tighter than the binary operators.
+ck("neg then mul", -b.get() * 2 == 0 - 10)
+ck("neg then add", -b.value + 10 == 3)
+ck("not then and", !no() && !b.flag)
+ck("not then eq", (!b.flag) == true)
+ck("double neg", - -b.value == 7)
+ck("double not", !(!b.on()))
+
+# Address-of and deref keep the same shape.
+ptr[int] p = &nums[1]
+ck("addr of index", *p == 20)
+ck("deref then add", *p + 1 == 21)

@@ -9,6 +9,9 @@ import compiler.parser.Token
 
 class UnaryParselet : PrefixParselet {
     override fun parse(parser: ExpressionParser, token: Token): Node {
+        // The operand binds below the postfix ops so `!d.key(k)` is `!(d.key(k))`
+        // and `-p.get()` is `-(p.get())`, but above the binary ones so
+        // `-a * b` stays `(-a) * b`.
         val operand = parser.parseExpression(Precedence.UNARY)
         return UnaryNode(token.value as String, operand)
     }
