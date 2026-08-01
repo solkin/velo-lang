@@ -43,6 +43,8 @@ Copy everything between the markers into the system slot.
     str s = "text"
     bool b = true
     let n = 10                      # inferred, cannot be reassigned
+    # RESERVED, never a variable name: data when ext in actor async await try catch
+    # throw operator and every type name. Write `values` or `items`, never `data`.
 
     # operators: + - * / %   == != < > <= >=   && || !   & | ^
     # / between two ints is integer division; % is remainder
@@ -130,6 +132,7 @@ Copy everything between the markers into the system slot.
     | `[1, 2, 3]` | `new array[int]{1, 2, 3}` |
     | `a.push(x)` | `a = a.plus(x)` — arrays have a fixed length |
     | `d.get(k)` | `d[k]` |
+    | `array[int] data = ...` | `array[int] values = ...` — `data` is a reserved word |
     | `new dict[str:int]()` | `new dict[str:int]{}` |
     | `when x { x >= 90 -> "A" }` | `if (x >= 90) { ... }` — `when` has no guards |
     | `"a".int()` for a char code | `'a'` — `.int()` parses a number and fails at runtime |
