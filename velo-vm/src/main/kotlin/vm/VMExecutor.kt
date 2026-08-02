@@ -118,12 +118,5 @@ class VMExecutor(
     }
 
     /** Classify a JVM failure into an `ERR_*` kind (see std/error.vel). */
-    private fun errorKind(ex: Throwable): String = when {
-        ex is ArithmeticException -> "arithmetic"
-        ex is IndexOutOfBoundsException -> "bounds"
-        ex is NullPointerException -> "null"
-        ex.message?.startsWith("Native call ") == true -> "native"
-        ex.message?.startsWith("[actor ") == true -> "actor"
-        else -> "generic"
-    }
+    private fun errorKind(ex: Throwable): String = errorKindOrNull(ex) ?: "generic"
 }

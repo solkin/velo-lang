@@ -282,14 +282,9 @@ func rowFull(int r) bool {
 
 # Drop full rows out and award points (scaled by level), Tetris-style.
 func clearLines() void {
-    # A fresh grid starts as empty (0) cells — Velo's `new array[int](n)` leaves slots
-    # uninitialized, so the top rows the compaction never touches must be zeroed explicitly.
+    # A fresh grid starts as empty (0) cells — `new array[int](n)` zeroes them, so the
+    # top rows the compaction never touches are already empty.
     array[int] compacted = new array[int](ROWS * COLS);
-    int z = 0;
-    while (z < ROWS * COLS) {
-        compacted[z] = 0;
-        z = z + 1;
-    };
     int target = ROWS - 1;
     int cleared = 0;
     int r = ROWS - 1;

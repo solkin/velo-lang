@@ -203,6 +203,15 @@ sealed interface Op {
         override val opcode get() = 0x03
     }
 
+    /**
+     * Set every cell of the array to `value` — the memset the compiler emits
+     * right after [ArrNew] so `new array[T](n)` starts at T's default, for every
+     * T that has one. Stack: `[array, value] -> [array]`
+     */
+    object ArrFill : Op {
+        override val opcode get() = 0x68
+    }
+
     /** Stack: `[array] -> [length]` */
     object ArrLen : Op {
         override val opcode get() = 0x05

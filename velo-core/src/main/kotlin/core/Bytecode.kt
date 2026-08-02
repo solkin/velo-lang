@@ -22,7 +22,7 @@ object Bytecode {
     // v13.1: added the try/catch/throw opcodes (TryEnter/TryLeave/Throw).
     // v13.2: added the ClassId opcode (enum variant discriminant, backs `when`).
     const val VERSION_MAJOR = 0x0d
-    const val VERSION_MINOR = 0x02
+    const val VERSION_MINOR = 0x03
 
     // Tags for inline values and serialized VmTypes.
     // 0x09 was TYPE_DICT — retired in v10 along with the dict opcodes.
@@ -311,6 +311,7 @@ object Bytecode {
         return when (val opcode = inp.readUnsignedByte()) {
             0x02 -> Op.And
             0x03 -> Op.ArrNew
+            0x68 -> Op.ArrFill
             0x04 -> Op.ArrLoad
             0x05 -> Op.ArrLen
             0x08 -> Op.ArrStore

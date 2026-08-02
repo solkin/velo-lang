@@ -12,6 +12,7 @@ import vm.actors.ActorRuntime
 import vm.actors.CooperativeDispatcherFactory
 import vm.actors.DispatcherFactory
 import vm.actors.PumpDispatcher
+import vm.records.EmptyRecord
 import vm.records.PtrRecord
 import java.io.PrintStream
 
@@ -116,8 +117,11 @@ private fun printError(ex: Throwable, op: Op, frame: Frame, stack: Stack<Frame>,
     out.println()
     // A Velo-level failure reports as the Velo error it is — kind on one row, text
     // on the other; only a genuine host fault falls back to the JVM class name.
+    // This covers a raised `throw` and an op that failed (a bounds read, a null
+    // deref) alike: both are what `catch` would hand the program, so the dump has
+    // to name them the same way, not by whichever JVM exception carried them.
     // VeloThrow's own message is the "kind: text" pair, so drop the repeated kind.
-    val kind = (ex as? VeloThrow)?.kind
+    val kind = errorKindOrNull(ex)
     val message = ex.message ?: "No message"
     out.println("  Error:     ${kind ?: ex.javaClass.simpleName}")
     out.println("  Message:   ${if (kind != null) message.removePrefix("$kind: ") else message}")
@@ -190,6 +194,9 @@ private fun renderValue(rec: Record, limit: Int): String {
     // A pointer is shown by kind — dereferencing one to render it would raise on
     // exactly the null that is most worth seeing in a dump.
     if (rec is PtrRecord) return if (rec.isNull()) "null" else "ptr"
+    // An unwritten slot is named, not unwrapped: its carrier is `Unit`, and
+    // printing that puts a JVM type in front of someone reading a Velo dump.
+    if (rec === EmptyRecord) return "unassigned"
     val value = try { rec.get<Any>() } catch (_: Exception) { "?" }
     val text = when (value) {
         is Number, is Boolean, is Char, is String, is Unit -> value.toString()

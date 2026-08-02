@@ -1,0 +1,17 @@
+# Regression kernel: a live `ptr` into an array cell that was never assigned,
+# held across enough allocations to force several collections. Tracing
+# reachability must not raise on the unassigned cell — reading one is a program
+# error (ERR_BOUNDS), but the collector is not the program reading it.
+class Box(int v) {}
+
+array[Box] boxes = new array[Box](2)
+ptr[Box] p = &boxes[1]
+
+int i = 0
+while (i < 200000) {
+    array[int] junk = new array[int](2)
+    i = i + 1
+}
+
+# The pointer is still usable afterwards: write through it, then read it back.
+p.val = new Box(3)

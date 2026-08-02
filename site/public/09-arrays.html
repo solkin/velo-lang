@@ -36,15 +36,36 @@
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="cm"># With initialization</span>
 <span class="ty">array</span>[<span class="ty">int</span>] numbers <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">int</span>]{<span class="nu">1</span>, <span class="nu">2</span>, <span class="nu">3</span>, <span class="nu">4</span>, <span class="nu">5</span>}
 
-<span class="cm"># With a size (allocates 10 cells; contents are NOT zero-initialized —</span>
-<span class="cm"># write each slot before you read it)</span>
-<span class="ty">array</span>[<span class="ty">int</span>] sized <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">int</span>](<span class="nu">10</span>)
+<span class="cm"># With a size (allocates 10 cells, each holding the element type's default)</span>
+<span class="ty">array</span>[<span class="ty">int</span>] sized <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">int</span>](<span class="nu">10</span>)   <span class="cm"># ten zeroes</span>
 
 <span class="cm"># Multidimensional arrays</span>
 <span class="ty">array</span>[<span class="ty">array</span>[<span class="ty">int</span>]] matrix <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">array</span>[<span class="ty">int</span>]]{
     <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">int</span>]{<span class="nu">1</span>, <span class="nu">2</span>, <span class="nu">3</span>},
     <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">int</span>]{<span class="nu">4</span>, <span class="nu">5</span>, <span class="nu">6</span>}
 }</code></pre></div>
+<h3 id="default-contents">Default Contents</h3>
+<p>A sized array starts every cell at its element type's default — the same value a bare <code>T x</code> declaration gives a variable:</p>
+<div class="table-wrap"><table><thead><tr><th>Element type</th><th>Starting value</th></tr></thead><tbody><tr><td><code>byte</code>, <code>int</code>, <code>long</code>, <code>float</code></td><td><code>0</code></td></tr><tr><td><code>bool</code></td><td><code>false</code></td></tr><tr><td><code>str</code></td><td><code>""</code></td></tr><tr><td><code>ptr[T]</code></td><td><code>null</code></td></tr></tbody></table></div>
+<p>So a counting loop needs no setup pass:</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">array</span>[<span class="ty">int</span>] counts <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">int</span>](<span class="nu">26</span>)
+<span class="ty">int</span> i <span class="op">=</span> <span class="nu">0</span>
+<span class="kw">while</span> (i <span class="op">&lt;</span> word.len()) {
+    counts[word[i] <span class="op">-</span> <span class="nu">97</span>] <span class="op">+=</span> <span class="nu">1</span>   <span class="cm"># every cell starts at 0</span>
+    i <span class="op">=</span> i <span class="op">+</span> <span class="nu">1</span>
+}</code></pre></div>
+<p>The remaining element types — classes, enums, nested arrays and functions — have no default, so their cells start <strong>unassigned</strong>. Reading one before assigning it raises a catchable <code>ERR_BOUNDS</code> error rather than yielding a placeholder value:</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">array</span>[<span class="ty">array</span>[<span class="ty">int</span>]] grid <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">array</span>[<span class="ty">int</span>]](<span class="nu">3</span>)
+
+<span class="kw">try</span> {
+    <span class="ty">int</span> first <span class="op">=</span> grid[<span class="nu">0</span>][<span class="nu">0</span>]        <span class="cm"># ERR_BOUNDS — row 0 was never assigned</span>
+} <span class="kw">catch</span> (<span class="ty">Error</span> e) {
+    term.println(e.kind)          <span class="cm"># bounds</span>
+}
+
+grid[<span class="nu">0</span>] <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">int</span>](<span class="nu">8</span>)       <span class="cm"># assign the row first</span>
+term.println(grid[<span class="nu">0</span>][<span class="nu">0</span>].<span class="ty">str</span>())    <span class="cm"># 0</span></code></pre></div>
+<p>Writing such a cell is always fine; only reading an unassigned one is an error. See <a href="32-error-handling.html">Error handling</a>.</p>
 <h2 id="accessing-elements">Accessing Elements</h2>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">array</span>[<span class="ty">int</span>] arr <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">int</span>]{<span class="nu">10</span>, <span class="nu">20</span>, <span class="nu">30</span>}
 <span class="ty">int</span> first <span class="op">=</span> arr[<span class="nu">0</span>]  <span class="cm"># 10</span>
@@ -93,5 +114,5 @@ arr[<span class="nu">2</span>] <span class="op">=</span> <span class="nu">40</sp
 </body>
 </html>
         </main>
-        <aside class="rightbar"><nav class="toc" aria-label="On this page"><span class="toc-label">On this page</span><ul><li class="lvl2"><a href="#creating-arrays">Creating Arrays</a></li><li class="lvl2"><a href="#accessing-elements">Accessing Elements</a></li><li class="lvl2"><a href="#array-properties-and-methods">Array Properties and Methods</a></li><li class="lvl3"><a href="#len-array-length">len — Array Length</a></li><li class="lvl3"><a href="#substart-end-subarray">sub(start, end) — Subarray</a></li><li class="lvl3"><a href="#conother-concatenation">con(other) — Concatenation</a></li><li class="lvl3"><a href="#pluselement-add-element">plus(element) — Add Element</a></li><li class="lvl3"><a href="#mapfunc-transform-elements">map(func) — Transform Elements</a></li></ul></nav></aside>
+        <aside class="rightbar"><nav class="toc" aria-label="On this page"><span class="toc-label">On this page</span><ul><li class="lvl2"><a href="#creating-arrays">Creating Arrays</a></li><li class="lvl3"><a href="#default-contents">Default Contents</a></li><li class="lvl2"><a href="#accessing-elements">Accessing Elements</a></li><li class="lvl2"><a href="#array-properties-and-methods">Array Properties and Methods</a></li><li class="lvl3"><a href="#len-array-length">len — Array Length</a></li><li class="lvl3"><a href="#substart-end-subarray">sub(start, end) — Subarray</a></li><li class="lvl3"><a href="#conother-concatenation">con(other) — Concatenation</a></li><li class="lvl3"><a href="#pluselement-add-element">plus(element) — Add Element</a></li><li class="lvl3"><a href="#mapfunc-transform-elements">map(func) — Transform Elements</a></li></ul></nav></aside>
     </div>

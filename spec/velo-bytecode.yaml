@@ -22,7 +22,7 @@ format:
   magic: 0x5e10                 # u16 BE — the first two bytes of every file
   version:
     major: 13                   # u8 — reader MUST reject a file whose major differs
-    minor: 2                    # u8 — informational; a reader accepts any minor
+    minor: 3                    # u8 — informational; a reader accepts any minor
   endianness: big               # all multi-byte scalars are big-endian
   rules:
     - "Reject the stream if the leading u16 != magic."
@@ -42,6 +42,10 @@ format:
        0x25, Throw 0x27. A minor bump — purely additive, so a v13.0 stream still reads."
     - "v13.2 added ClassId 0x67 (the runtime class-frame discriminant backing `when` on
        enum variants). Also a minor, additive bump."
+    - "v13.3 added ArrFill 0x68, the memset behind `new array[T](n)` starting at T's
+       default. Additive, but it also pins a behaviour every implementation must share:
+       a cell of an array whose element type has no default is *unassigned*, and reading
+       one raises ERR_BOUNDS rather than yielding a host-specific empty value."
 
 # -----------------------------------------------------------------------------
 # Primitive wire encodings. These mirror java.io.DataOutput but are defined here
@@ -124,7 +128,7 @@ literal:
 container:
   - { name: magic,        enc: u16, const: 0x5e10 }
   - { name: versionMajor, enc: u8,  const: 13 }
-  - { name: versionMinor, enc: u8,  const: 2 }
+  - { name: versionMinor, enc: u8,  const: 3 }
   - { name: natives,      enc: "list<u16, NativeRef>",       desc: "native pool: every host entry point the code references" }
   - { name: dataClasses,  enc: "list<u16, DataClassInfo>",   desc: "marshalling metadata for value types" }
   - { name: classMethods, enc: "list<u16, ClassMethodsInfo>", desc: "per-class method tables for interface dispatch" }
@@ -172,7 +176,7 @@ structs:
       - { name: operands, enc: "see opcodes[].operands" }
 
 # -----------------------------------------------------------------------------
-# The instruction set (57 ops). `stack` is `before -> after`, top of stack on
+# The instruction set (58 ops). `stack` is `before -> after`, top of stack on
 # the right. `operands` is the byte layout that follows the opcode byte.
 # -----------------------------------------------------------------------------
 opcodes:
@@ -216,7 +220,8 @@ opcodes:
   - { name: StrSub,   code: 0x33, category: string, stack: "[str, end, start] -> [result]", doc: "Substring." }
 
   # ---- Arrays ----
-  - { name: ArrNew,   code: 0x03, category: array, stack: "[size] -> [array]",   doc: "Allocate `size` empty cells (not zero-initialised)." }
+  - { name: ArrNew,   code: 0x03, category: array, stack: "[size] -> [array]",   doc: "Allocate `size` unassigned cells. Reading a cell before it is assigned raises ERR_BOUNDS; the compiler emits ArrFill straight after this op for every element type that has a default, so only arrays of class/enum/array/func/interface elements are observably unassigned." }
+  - { name: ArrFill,  code: 0x68, category: array, stack: "[array, value] -> [array]", doc: "Set every cell to `value` and push the array back. The memset behind `new array[T](n)`: T's default is 0 for byte/int/long/float, false for bool, \"\" for str, nullptr for ptr[T]." }
   - { name: ArrLen,   code: 0x05, category: array, stack: "[array] -> [length]" }
   - { name: ArrLoad,  code: 0x04, category: array, stack: "[array, index, count] -> [e_index ... e_index+count-1]", doc: "Load `count` consecutive elements." }
   - { name: ArrStore, code: 0x08, category: array, stack: "[v_1 ... v_count, array, index, count] -> [array]", doc: "Store `count` values in place; push the array back." }

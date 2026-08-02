@@ -1,0 +1,113 @@
+# `new array[T](n)` starts every cell at T's default, exactly as a bare `T x`
+# declaration does. Element types with no default (class, enum, nested array,
+# function) leave cells unassigned, and reading one is a catchable ERR_BOUNDS
+# Error — never an internal VM failure.
+Terminal term = new Terminal()
+func ck(str name, bool cond) void {
+    if (cond) { term.println("ok " + name) } else { term.println("FAIL " + name) }
+}
+
+# --- every primitive element type starts at its zero ---
+array[int] ai = new array[int](3)
+array[long] al = new array[long](2)
+array[byte] ay = new array[byte](2)
+array[float] af = new array[float](2)
+array[bool] ab = new array[bool](2)
+array[str] as = new array[str](2)
+
+ck("int zero", ai[0] == 0)
+ck("int zero last", ai[2] == 0)
+ck("long zero", al[0] == 0)
+ck("byte zero", ay[0] == 0)
+ck("float zero", af[0] == 0.0)
+ck("bool false", ab[0] == false)
+ck("str empty", as[0] == "")
+ck("str empty len", as[0].len() == 0)
+
+# --- a zero cell is a real value: arithmetic on it works, no write needed ---
+ck("read arithmetic", ai[0] + 1 == 1)
+ai[0] += 1
+ck("compound assign", ai[0] == 1)
+ck("neighbour untouched", ai[1] == 0)
+
+# --- the letter-frequency shape this fix exists for ---
+array[int] counts = new array[int](26)
+str word = "banana"
+int i = 0
+while (i < word.len()) {
+    counts[word[i] - 97] += 1
+    i = i + 1
+}
+ck("count a", counts[0] == 3)
+ck("count b", counts[1] == 1)
+ck("count n", counts[13] == 2)
+ck("count unused", counts[25] == 0)
+
+# --- ptr[T] cells start null, as a bare ptr declaration does ---
+array[ptr[int]] ap = new array[ptr[int]](2)
+ck("ptr null", ap[0] == null)
+int target = 5
+ap[0] = &target
+ck("ptr assigned", ap[0].val() == 5)
+
+# --- sizing still allocates: length is independent of what was written ---
+ck("len sized", ai.len() == 3)
+array[int] empty = new array[int](0)
+ck("len zero", empty.len() == 0)
+
+# --- a literal array is unaffected ---
+array[int] lit = new array[int]{1, 2, 3}
+ck("literal keeps values", lit[0] == 1 & lit[2] == 3)
+
+# --- an element type with no default: the cell is unassigned ---
+class Box(int v) {}
+array[Box] boxes = new array[Box](2)
+
+str kind = "none"
+str msg = ""
+try {
+    Box got = boxes[0]
+    kind = "no-throw"
+} catch (Error e) {
+    kind = e.kind
+    msg = e.message
+}
+ck("unassigned kind", kind == ERR_BOUNDS)
+# The message names the cell rather than leaking a host type error; the tail is
+# advisory wording, so pin only the stable prefix.
+ck("unassigned message", msg.sub(0, 34) == "array element 0 was never assigned")
+
+# --- and execution continues normally after catching it ---
+boxes[0] = new Box(7)
+ck("assigned after catch", boxes[0].v == 7)
+ck("other cell still unassigned", boxes.len() == 2)
+
+# --- a nested-array element type has no default either ---
+array[array[int]] grid = new array[array[int]](2)
+kind = "none"
+try {
+    int v = grid[0][0]
+    kind = "no-throw"
+} catch (Error e) {
+    kind = e.kind
+}
+ck("nested unassigned kind", kind == ERR_BOUNDS)
+
+grid[0] = new array[int](3)
+ck("nested row assigned", grid[0][2] == 0)
+
+# --- reading through a pointer to an unassigned cell reports the same failure ---
+kind = "none"
+try {
+    ptr[Box] pb = &boxes[1]
+    Box got = pb.val()
+    kind = "no-throw"
+} catch (Error e) {
+    kind = e.kind
+}
+ck("ptr to unassigned kind", kind == ERR_BOUNDS)
+
+# --- writing through that pointer is fine; only reading empty is an error ---
+ptr[Box] pw = &boxes[1]
+pw.val = new Box(9)
+ck("write through ptr", boxes[1].v == 9)

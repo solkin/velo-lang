@@ -41,7 +41,7 @@ top-level `let`). The runtime uses these kinds:
 | Constant | `kind` | Raised by |
 |---|---|---|
 | `ERR_ARITHMETIC` | `"arithmetic"` | division or remainder by zero |
-| `ERR_BOUNDS` | `"bounds"` | array / string index out of range, or a missing `dict` / `Map` key |
+| `ERR_BOUNDS` | `"bounds"` | asking a collection for an element it does not hold: an array / string index out of range, a missing `dict` / `Map` key, or an unassigned array cell |
 | `ERR_NULL` | `"null"` | null pointer dereference |
 | `ERR_NATIVE` | `"native"` | a native (host) call threw |
 | `ERR_ACTOR` | `"actor"` | an actor failed, surfaced through `await` |
@@ -97,6 +97,22 @@ Rather than catch it, reach for the accessor that expects an absent key —
 `counts.getOrDefault("ada", 0)`, `counts.get(k)` (a `ptr[V]`, `null` when
 absent) or a `counts.key(k)` guard. See
 [Dictionaries → Missing keys](10-dictionaries.md#missing-keys).
+
+The third member of that family is an array cell that was never assigned. It
+only arises for element types with no default — classes, enums, nested arrays
+and functions — since `new array[T](n)` zero-fills every other `T`:
+
+```velo
+array[array[int]] grid = new array[array[int]](3)
+
+try {
+    int first = grid[0][0]      # ERR_BOUNDS — row 0 was never assigned
+} catch (Error e) {
+    term.println(e.kind)        # bounds
+}
+```
+
+See [Arrays → Default contents](09-arrays.md#default-contents).
 
 The caught type is always `Error`. `try`/`catch` is a statement — it produces no
 value (unlike `if`, which can be an expression). A `try` with no error simply

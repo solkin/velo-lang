@@ -96,7 +96,7 @@ class ManagedHeap(private val threshold: Int = 100_000) : Heap {
             is Frame -> { work.addLast(v.parent); for (e in v.localValues()) work.addLast(e) }
             is FuncValue -> work.addLast(v.captured)
             is BoxPtr -> work.addLast(v.get())
-            is ArrayPtr -> work.addLast(v.get())
+            is ArrayPtr -> work.addLast(v.target())
             is CallbackHandle -> work.addLast(v.fn.captured)
             is VFuture -> work.addLast(v.getNow())
         }

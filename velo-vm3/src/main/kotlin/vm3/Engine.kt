@@ -363,6 +363,7 @@ internal class Engine(
                     pushRef(s.substring(s.offsetByCodePoints(0, start), s.offsetByCodePoints(0, end)))
                 }
                 0x03 -> pushRef(VArray(popInt()))
+                0x68 -> { val v = popAny(); val a = popArray(); a.fill(v); pushRef(a) }
                 0x05 -> pushInt(popArray().size)
                 0x04 -> {
                     val count = popInt(); val index = popInt(); val a = popArray()
@@ -1036,8 +1037,12 @@ internal class Engine(
                 // arrays, promoted tuples). Re-tag by the value's actual type via
                 // the boxed bridge, so a boxed Int lands in a primitive slot — not
                 // a ref slot the consuming op would misread.
-                TAG_REF -> push(a.obj!![at])
-                TAG_UNINIT -> pushRef(null)
+                TAG_REF -> push(a.obj!![at] ?: throw unassignedElement(at))
+                // Still unspecialised, so nothing has ever been stored: every cell
+                // is unassigned. A sized array of a type with a default is filled
+                // at construction (Op.ArrFill), so reaching here means an element
+                // type that has none — a class, enum, array or function.
+                TAG_UNINIT -> throw unassignedElement(at)
                 else -> pushSlot(k, a.prim!![at], null)
             }
         }

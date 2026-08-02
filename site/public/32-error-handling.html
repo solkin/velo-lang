@@ -45,7 +45,7 @@
 <p>An <code>Error</code> is an immutable <a href="28-data-classes.html">data class</a>: <code>kind</code> categorises the failure, <code>message</code> describes it. Because it is a data class it compares by value and crosses actor and native boundaries like any other.</p>
 <p>Branch on <code>kind</code> — it is the portable, machine-readable discriminator and is identical on every backend. <code>message</code> is a human-readable diagnostic; for a built-in runtime failure its exact wording is host-dependent (a division by zero may read differently from one VM to the next), so log it rather than parse it.</p>
 <p><code>kind</code> is a plain string, compared against the <code>ERR_*</code> constants rather than hard-coded literals (the same way you would name any set of constants with a top-level <code>let</code>). The runtime uses these kinds:</p>
-<div class="table-wrap"><table><thead><tr><th>Constant</th><th><code>kind</code></th><th>Raised by</th></tr></thead><tbody><tr><td><code>ERR_ARITHMETIC</code></td><td><code>"arithmetic"</code></td><td>division or remainder by zero</td></tr><tr><td><code>ERR_BOUNDS</code></td><td><code>"bounds"</code></td><td>array / string index out of range</td></tr><tr><td><code>ERR_NULL</code></td><td><code>"null"</code></td><td>null pointer dereference</td></tr><tr><td><code>ERR_NATIVE</code></td><td><code>"native"</code></td><td>a native (host) call threw</td></tr><tr><td><code>ERR_ACTOR</code></td><td><code>"actor"</code></td><td>an actor failed, surfaced through <code>await</code></td></tr><tr><td><code>ERR_GENERIC</code></td><td><code>"generic"</code></td><td><code>throw "text"</code> with no explicit kind</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Constant</th><th><code>kind</code></th><th>Raised by</th></tr></thead><tbody><tr><td><code>ERR_ARITHMETIC</code></td><td><code>"arithmetic"</code></td><td>division or remainder by zero</td></tr><tr><td><code>ERR_BOUNDS</code></td><td><code>"bounds"</code></td><td>asking a collection for an element it does not hold: an array / string index out of range, a missing <code>dict</code> / <code>Map</code> key, or an unassigned array cell</td></tr><tr><td><code>ERR_NULL</code></td><td><code>"null"</code></td><td>null pointer dereference</td></tr><tr><td><code>ERR_NATIVE</code></td><td><code>"native"</code></td><td>a native (host) call threw</td></tr><tr><td><code>ERR_ACTOR</code></td><td><code>"actor"</code></td><td>an actor failed, surfaced through <code>await</code></td></tr><tr><td><code>ERR_GENERIC</code></td><td><code>"generic"</code></td><td><code>throw "text"</code> with no explicit kind</td></tr></tbody></table></div>
 <p>By convention every error-kind constant is named <code>ERR_*</code>. Define your own the same way, and use it for both <code>throw</code> and the matching <code>catch</code> check so the two can never drift:</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">let</span> <span class="ty">ERR_NOT_FOUND</span> <span class="op">=</span> <span class="st">"not_found"</span>
 
@@ -66,6 +66,24 @@
 } <span class="kw">catch</span> (<span class="ty">Error</span> e) {
     term.println(e.kind)        <span class="cm"># bounds</span>
 }</code></pre></div>
+<p>Reading a <code>dict</code> key that was never set is the same failure — indexing a collection outside what it holds:</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">dict</span>[<span class="ty">str</span>:<span class="ty">int</span>] counts <span class="op">=</span> <span class="kw">new</span> <span class="ty">dict</span>[<span class="ty">str</span>:<span class="ty">int</span>]{}
+
+<span class="kw">try</span> {
+    counts[<span class="st">"ada"</span>] <span class="op">=</span> counts[<span class="st">"ada"</span>] <span class="op">+</span> <span class="nu">1</span>   <span class="cm"># ERR_BOUNDS — "ada" is not there yet</span>
+} <span class="kw">catch</span> (<span class="ty">Error</span> e) {
+    term.println(e.kind)                <span class="cm"># bounds</span>
+}</code></pre></div>
+<p>Rather than catch it, reach for the accessor that expects an absent key — <code>counts.getOrDefault("ada", 0)</code>, <code>counts.get(k)</code> (a <code>ptr[V]</code>, <code>null</code> when absent) or a <code>counts.key(k)</code> guard. See <a href="10-dictionaries.html#missing-keys">Dictionaries → Missing keys</a>.</p>
+<p>The third member of that family is an array cell that was never assigned. It only arises for element types with no default — classes, enums, nested arrays and functions — since <code>new array[T](n)</code> zero-fills every other <code>T</code>:</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">array</span>[<span class="ty">array</span>[<span class="ty">int</span>]] grid <span class="op">=</span> <span class="kw">new</span> <span class="ty">array</span>[<span class="ty">array</span>[<span class="ty">int</span>]](<span class="nu">3</span>)
+
+<span class="kw">try</span> {
+    <span class="ty">int</span> first <span class="op">=</span> grid[<span class="nu">0</span>][<span class="nu">0</span>]      <span class="cm"># ERR_BOUNDS — row 0 was never assigned</span>
+} <span class="kw">catch</span> (<span class="ty">Error</span> e) {
+    term.println(e.kind)        <span class="cm"># bounds</span>
+}</code></pre></div>
+<p>See <a href="09-arrays.html#default-contents">Arrays → Default contents</a>.</p>
 <p>The caught type is always <code>Error</code>. <code>try</code>/<code>catch</code> is a statement — it produces no value (unlike <code>if</code>, which can be an expression). A <code>try</code> with no error simply skips its <code>catch</code>.</p>
 <h2 id="throwing-throw">Throwing: <code>throw</code></h2>
 <p><code>throw</code> raises an <code>Error</code>:</p>

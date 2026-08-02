@@ -152,8 +152,9 @@ ages[<span class="st">"Bob"</span>] <span class="op">=</span> <span class="nu">2
 <span class="cm"># Method syntax</span>
 ages.put(<span class="st">"Charlie"</span>, <span class="nu">35</span>)</code></pre></div>
 <h3 id="lookup">Lookup</h3>
-<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="cm"># operator [] returns V directly</span>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="cm"># operator [] returns V directly — it is at(), and raises on a missing key</span>
 <span class="ty">int</span> age <span class="op">=</span> ages[<span class="st">"Alice"</span>]  <span class="cm"># 30</span>
+<span class="ty">int</span> same <span class="op">=</span> ages.at(<span class="st">"Alice"</span>)  <span class="cm"># 30 — [] is defined as at()</span>
 
 <span class="cm"># get() returns ptr[V] — null if key is not found</span>
 <span class="ty">ptr</span>[<span class="ty">int</span>] val <span class="op">=</span> ages.get(<span class="st">"Alice"</span>)
@@ -163,6 +164,13 @@ ages.put(<span class="st">"Charlie"</span>, <span class="nu">35</span>)</code></
 
 <span class="cm"># getOrDefault() returns V directly, with a fallback</span>
 <span class="ty">int</span> eveAge <span class="op">=</span> ages.getOrDefault(<span class="st">"Eve"</span>, <span class="nu">0</span>)  <span class="cm"># 0</span></code></pre></div>
+<p><code>ages["Eve"]</code> and <code>ages.at("Eve")</code> raise an <code>Error</code> with kind <code>ERR_BOUNDS</code> when the key is absent — a missing key is out of range the same way <code>a[9]</code> is on a two-element array. It is catchable like any other <a href="32-error-handling.html">error</a>, but the accessors above are the direct way to handle a key that may not be there:</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">Map</span>[<span class="ty">str</span>, <span class="ty">int</span>] counts <span class="op">=</span> <span class="kw">new</span> <span class="ty">Map</span>[<span class="ty">str</span>, <span class="ty">int</span>]()
+
+<span class="cm"># not this — it raises ERR_BOUNDS the first time a word is seen</span>
+<span class="cm"># counts[word] = counts[word] + 1</span>
+
+counts[word] <span class="op">=</span> counts.getOrDefault(word, <span class="nu">0</span>) <span class="op">+</span> <span class="nu">1</span></code></pre></div>
 <h3 id="checking-and-conditional-insert">Checking and Conditional Insert</h3>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">bool</span> has <span class="op">=</span> ages.key(<span class="st">"Bob"</span>)  <span class="cm"># true</span>
 <span class="ty">bool</span> empty <span class="op">=</span> ages.empty()  <span class="cm"># false</span>

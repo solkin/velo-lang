@@ -69,6 +69,7 @@ private const val OP_FUTUREAWAIT = 0x62
 private const val OP_TRY_ENTER = 0x24
 private const val OP_TRY_LEAVE = 0x25
 private const val OP_THROW = 0x27
+private const val OP_ARRFILL = 0x68
 
 /**
  * The execution engine: a stack machine over the 53-op instruction set, driven
@@ -314,12 +315,19 @@ class Interpreter(
 
                     // ---- arrays ----
                     OP_ARRNEW -> { s.push(heap.track(VArray(arrayOfNulls(Numbers.intInt(s.pop()))))); afterAlloc() }
+                    OP_ARRFILL -> {
+                        val value = s.pop()
+                        val array = s.pop() as VArray
+                        array.fill(value)
+                        // Filled in place, so the same reference goes back — as ARRSTORE does.
+                        s.push(array)
+                    }
                     OP_ARRLEN -> s.push((s.pop() as VArray).size)
                     OP_ARRLOAD -> {
                         val count = Numbers.intInt(s.pop())
                         val index = Numbers.intInt(s.pop())
                         val array = s.pop() as VArray
-                        for (k in 0 until count) s.push(array.data[index + k])
+                        for (k in 0 until count) s.push(array.read(index + k))
                     }
                     OP_ARRSTORE -> {
                         val count = Numbers.intInt(s.pop())

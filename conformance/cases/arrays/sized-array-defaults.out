@@ -1,0 +1,28 @@
+ok int zero
+ok int zero last
+ok long zero
+ok byte zero
+ok float zero
+ok bool false
+ok str empty
+ok str empty len
+ok read arithmetic
+ok compound assign
+ok neighbour untouched
+ok count a
+ok count b
+ok count n
+ok count unused
+ok ptr null
+ok ptr assigned
+ok len sized
+ok len zero
+ok literal keeps values
+ok unassigned kind
+ok unassigned message
+ok assigned after catch
+ok other cell still unassigned
+ok nested unassigned kind
+ok nested row assigned
+ok ptr to unassigned kind
+ok write through ptr

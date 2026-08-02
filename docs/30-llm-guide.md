@@ -109,7 +109,7 @@ term.println("x=$x pi=$pi ok=$ok sum=${sum}")
 term.println("count = " + count.str())     # + needs .str() on non-strings
 
 # Arrays: sized vs literal; .len(); map takes value first, index optional.
-array[int] a = new array[int](3)            # length 3 (NOT zero-initialised)
+array[int] a = new array[int](3)            # length 3, all zeroes
 array[int] b = new array[int]{10, 20, 30}   # literal
 term.println(b.len().str())                 # method → ()
 array[int] doubled = b.map(func(int v) int { return v * 2 })

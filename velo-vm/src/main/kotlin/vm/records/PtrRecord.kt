@@ -60,7 +60,8 @@ sealed class PtrRecord : Record {
             if (index < 0 || index >= array.size) {
                 throw IndexOutOfBoundsException("Array pointer index $index out of bounds [0, ${array.size})")
             }
-            return array[index]
+            // Same rule as Op.ArrLoad: a cell that was never assigned is not a value.
+            return vm.Interpreter.readElement(array, index)
         }
 
         override fun assign(value: Record) {

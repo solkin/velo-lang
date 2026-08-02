@@ -1,6 +1,7 @@
 package compiler.nodes
 
 import compiler.Context
+import core.NullPtr
 import core.Op
 
 data class ArrayNode(
@@ -36,11 +37,39 @@ data class ArrayNode(
                     throw Exception("Array length must be int, but \"$lengthType\" type is provided")
                 }
                 ctx.add(Op.ArrNew)
+                // A sized array starts at its element type's default, the same value
+                // `T x` alone gives a variable — so `new array[int](n)` reads as n
+                // zeroes. Element types with no default (classes, enums, nested
+                // arrays, functions) stay unassigned; reading one is ERR_BOUNDS.
+                compileFill(ctx, type)
                 ArrayType(derived = type)
             }
 
             else -> throw IllegalStateException("Length or initialization items must be provided to allocate array")
         }
+    }
+
+    /**
+     * Fill a freshly allocated array with [element]'s default value, if it has one.
+     *
+     * Its own table rather than [Type.default] because this value is *stored*, not
+     * just pushed: `byte` has to fill with a real byte (a VM may specialise the
+     * backing store on the value's kind), and the composite types whose `default`
+     * is a stand-in must fall through to unassigned rather than fill with it.
+     */
+    private fun compileFill(ctx: Context, element: Type) {
+        val zero: Any = when (element) {
+            is ByteType -> 0.toByte()
+            is IntType -> 0
+            is LongType -> 0L
+            is FloatType -> 0f
+            is BoolType -> false
+            is StringType -> ""
+            is PtrType, is NullType -> NullPtr
+            else -> return
+        }
+        ctx.add(Op.Push(zero))
+        ctx.add(Op.ArrFill)
     }
 }
 

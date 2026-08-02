@@ -64,6 +64,7 @@ class BytecodeRoundTripTest {
         Op.StrIndex,
         Op.StrSub,
         Op.ArrNew,
+        Op.ArrFill,
         Op.ArrLen,
         Op.ArrLoad,
         Op.ArrStore,

@@ -283,6 +283,18 @@ internal class VArray(@JvmField val size: Int) {
         obj = boxed; prim = null; kind = TAG_REF
     }
 
+    /** Set every cell to [value] — `Op.ArrFill`, the memset behind `new array[T](n)`. */
+    fun fill(value: Any?) {
+        val t = tagOf(value)
+        if (kind == TAG_UNINIT) specialize(t)
+        if (kind == t && t != TAG_REF) {
+            java.util.Arrays.fill(prim!!, primBitsOf(value))
+        } else {
+            if (kind != TAG_REF) promoteToObj()
+            java.util.Arrays.fill(obj!!, value)
+        }
+    }
+
     fun copyInto(dst: VArray, srcPos: Int, dstPos: Int, length: Int) {
         if (length == 0) return
         if (kind != TAG_UNINIT && kind != TAG_REF && dst.kind == TAG_UNINIT) dst.specialize(kind)
@@ -312,6 +324,25 @@ internal class EnvPointer(private val env: Env, private val index: Int) : VPoint
 }
 
 internal class ArrayPointer(private val array: VArray, private val index: Int) : VPointer {
-    override fun get(): Any? = array.get(index)
+    // Same rule as the array-load op: a cell that was never assigned is not a value.
+    override fun get(): Any? = array.get(index) ?: throw unassignedElement(index)
     override fun set(value: Any?) = array.set(index, value)
 }
+
+/**
+ * Reading an array cell that was never assigned.
+ *
+ * `new array[T](n)` fills itself with T's default whenever T has one, so a cell
+ * is only unassigned for an element type that has none — a class, enum, nested
+ * array or function. Reporting it here, at the read, is what keeps the emptiness
+ * from escaping into a later op, where it would surface as a host type error
+ * naming JVM classes the program never mentioned.
+ *
+ * [IndexOutOfBoundsException] is the carrier the engine already maps to
+ * ERR_BOUNDS — the same kind a missing `dict` key raises, both being "this
+ * collection holds nothing there".
+ */
+internal fun unassignedElement(index: Int): IndexOutOfBoundsException = IndexOutOfBoundsException(
+    "array element $index was never assigned — `new array[T](n)` leaves cells of a " +
+        "class, enum, array or function element type empty; assign each one before reading it"
+)

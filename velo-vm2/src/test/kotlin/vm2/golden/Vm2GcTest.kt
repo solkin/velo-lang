@@ -59,6 +59,17 @@ class Vm2GcTest {
 
     @Test fun `instances are reclaimed`() = assertBoundedHeap("objects")
 
+    @Test fun `a pointer into an unassigned cell does not break tracing`() {
+        // Reading an array cell that was never assigned is a program error
+        // (ERR_BOUNDS) — but the collector walking `&array[i]` to find what it
+        // reaches is not the program reading it, and must not raise. Guarding the
+        // read without exempting the trace crashed mid-collection.
+        val (reg, program) = compile("gc-unassigned-ptr")
+        var stats: vm2.RunStats? = null
+        VeloRuntime(reg).managedHeap(thresholdAllocs = 20_000).run(program).also { stats = it }
+        assertTrue(stats!!.memory!!.collections > 3, "collector barely ran — the kernel proves nothing")
+    }
+
     @Test fun `actor allocations are reclaimed across the multi-actor boundary`() {
         // Previously the managed collector self-disabled once an actor spawned
         // (single-fiber roots were incomplete). Now a spawned actor that churns

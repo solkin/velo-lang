@@ -161,6 +161,27 @@ class Frame(@JvmField val spec: FrameSpec, @JvmField val parent: Frame?) {
 /** A Velo array (also backs tuples — a tuple is a fixed-size array). */
 class VArray(val data: Array<Any?>) {
     val size: Int get() = data.size
+
+    /**
+     * Read one cell, refusing a cell that was never assigned — cells start as
+     * `null`, and `Op.ArrFill` overwrites them with the element type's default
+     * right after `Op.ArrNew` for every type that has one. So a `null` here means
+     * an element type with no default (a class, enum, nested array or function)
+     * whose cell the program never wrote. Reporting it at the read is what keeps
+     * the emptiness from escaping into a later op, where it would surface as a
+     * host type error naming JVM classes the program never mentioned.
+     *
+     * [IndexOutOfBoundsException] is the carrier the interpreter already maps to
+     * ERR_BOUNDS — the same kind a missing `dict` key raises, both being "this
+     * collection holds nothing there".
+     */
+    fun read(index: Int): Any = data[index] ?: throw IndexOutOfBoundsException(
+        "array element $index was never assigned — `new array[T](n)` leaves cells of a " +
+            "class, enum, array or function element type empty; assign each one before reading it"
+    )
+
+    /** Set every cell to [value] — `Op.ArrFill`, the memset behind `new array[T](n)`. */
+    fun fill(value: Any?) = data.fill(value)
 }
 
 /**
@@ -210,8 +231,16 @@ class VarPtr(private val scope: Frame, private val index: Int) : Ptr {
 
 /** `&array[i]` — aliases one element of a [VArray]. */
 class ArrayPtr(private val array: VArray, private val index: Int) : Ptr {
-    override fun get() = array.data[index]
+    // Same rule as the array-load op: a cell that was never assigned is not a value.
+    override fun get() = array.read(index)
     override fun set(value: Any?) {
         array.data[index] = value
     }
+
+    /**
+     * The cell as it is, unassigned included. For the collector only: tracing
+     * reachability is not the program reading a value, so it must never raise on
+     * a cell the program simply hasn't written yet.
+     */
+    fun target(): Any? = array.data[index]
 }

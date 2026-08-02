@@ -47,6 +47,21 @@
 
 <span class="ty">str</span> value <span class="op">=</span> d[<span class="nu">1</span>]  <span class="cm"># "a"</span>
 d[<span class="nu">3</span>] <span class="op">=</span> <span class="st">"c"</span>  <span class="cm"># Add/change</span></code></pre></div>
+<h2 id="missing-keys">Missing Keys</h2>
+<p>Reading a key that was never set raises an <a href="32-error-handling.html"><code>Error</code></a> with kind <code>ERR_BOUNDS</code> — a key the dict does not hold is out of range the same way <code>a[9]</code> is on a two-element array. Writing a new key is always fine; it is only reading that requires the key to be there.</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">dict</span>[<span class="ty">str</span>:<span class="ty">int</span>] counts <span class="op">=</span> <span class="kw">new</span> <span class="ty">dict</span>[<span class="ty">str</span>:<span class="ty">int</span>]{}
+
+counts[<span class="st">"ada"</span>]                                 <span class="cm"># ERR_BOUNDS — never set</span>
+counts[<span class="st">"ada"</span>] <span class="op">=</span> <span class="nu">1</span>                             <span class="cm"># fine: a write creates the key</span></code></pre></div>
+<p>Use the accessor that expects an absent key rather than catching the error:</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code>counts.key(word)                              <span class="cm"># bool — is it there?</span>
+counts.getOrDefault(word, <span class="nu">0</span>)                  <span class="cm"># the value, or a fallback</span>
+counts.get(word)                              <span class="cm"># ptr[V] — null when absent</span></code></pre></div>
+<p>This matters most in the accumulate-into-a-dict shape, where the first sighting of a key would otherwise fail:</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="cm"># not this — it raises the first time a word is seen</span>
+<span class="cm"># counts[word] = counts[word] + 1</span>
+
+counts[word] <span class="op">=</span> counts.getOrDefault(word, <span class="nu">0</span>) <span class="op">+</span> <span class="nu">1</span></code></pre></div>
 <h2 id="dictionary-methods">Dictionary Methods</h2>
 <h3 id="len-number-of-elements"><code>len</code> — Number of Elements</h3>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">int</span> count <span class="op">=</span> d.len</code></pre></div>
@@ -79,5 +94,5 @@ d[<span class="nu">3</span>] <span class="op">=</span> <span class="st">"c"</spa
 </body>
 </html>
         </main>
-        <aside class="rightbar"><nav class="toc" aria-label="On this page"><span class="toc-label">On this page</span><ul><li class="lvl2"><a href="#creating-dictionaries">Creating Dictionaries</a></li><li class="lvl2"><a href="#accessing-elements">Accessing Elements</a></li><li class="lvl2"><a href="#dictionary-methods">Dictionary Methods</a></li><li class="lvl3"><a href="#len-number-of-elements">len — Number of Elements</a></li><li class="lvl3"><a href="#putkey-value-set-value">put(key, value) — Set Value</a></li><li class="lvl3"><a href="#delkey-delete-element">del(key) — Delete Element</a></li><li class="lvl3"><a href="#keykey-check-key-existence">key(key) — Check Key Existence</a></li><li class="lvl3"><a href="#valvalue-check-value-existence">val(value) — Check Value Existence</a></li><li class="lvl3"><a href="#keys-array-of-keys">keys — Array of Keys</a></li><li class="lvl3"><a href="#vals-array-of-values">vals — Array of Values</a></li><li class="lvl3"><a href="#arr-array-of-tuples-key-value">arr — Array of Tuples (key, value)</a></li></ul></nav></aside>
+        <aside class="rightbar"><nav class="toc" aria-label="On this page"><span class="toc-label">On this page</span><ul><li class="lvl2"><a href="#creating-dictionaries">Creating Dictionaries</a></li><li class="lvl2"><a href="#accessing-elements">Accessing Elements</a></li><li class="lvl2"><a href="#missing-keys">Missing Keys</a></li><li class="lvl2"><a href="#dictionary-methods">Dictionary Methods</a></li><li class="lvl3"><a href="#len-number-of-elements">len — Number of Elements</a></li><li class="lvl3"><a href="#putkey-value-set-value">put(key, value) — Set Value</a></li><li class="lvl3"><a href="#delkey-delete-element">del(key) — Delete Element</a></li><li class="lvl3"><a href="#keykey-check-key-existence">key(key) — Check Key Existence</a></li><li class="lvl3"><a href="#valvalue-check-value-existence">val(value) — Check Value Existence</a></li><li class="lvl3"><a href="#keys-array-of-keys">keys — Array of Keys</a></li><li class="lvl3"><a href="#vals-array-of-values">vals — Array of Values</a></li><li class="lvl3"><a href="#arr-array-of-tuples-key-value">arr — Array of Tuples (key, value)</a></li></ul></nav></aside>
     </div>

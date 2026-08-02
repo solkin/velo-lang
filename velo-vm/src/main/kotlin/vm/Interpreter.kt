@@ -504,6 +504,16 @@ object Interpreter {
             pc + 1
         }
 
+        is Op.ArrFill -> {
+            val frame = ctx.currentFrame()
+            val value = frame.subs.pop()
+            val arrayRec = frame.subs.pop()
+            arrayRec.getArray().fill(value)
+            // Filled in place, so the same reference goes back — as ArrStore does.
+            frame.subs.push(value = arrayRec)
+            pc + 1
+        }
+
         is Op.ArrLen -> {
             val frame = ctx.currentFrame()
             frame.subs.push(ValueRecord(frame.subs.pop().getArray().size))
@@ -516,7 +526,7 @@ object Interpreter {
             val index = frame.subs.pop().getInt()
             val array = frame.subs.pop().getArray()
             for (i in 0 until count) {
-                frame.subs.push(value = array[index + i])
+                frame.subs.push(value = readElement(array, index + i))
             }
             pc + 1
         }
@@ -705,6 +715,29 @@ object Interpreter {
         } catch (_: Throwable) {
             null
         }
+    }
+
+    /**
+     * Read one array cell, refusing a cell that was never assigned.
+     *
+     * `new array[T](n)` fills itself with T's default whenever T has one, so a
+     * cell is only ever [EmptyRecord] for an element type with no default — a
+     * class, enum, nested array or function. Reading one is a program error, and
+     * has to be reported as such: letting [EmptyRecord] escape leaks its `Unit`
+     * carrier into whatever op touches it next, which surfaces as a host
+     * ClassCastException naming JVM types the program never mentioned.
+     *
+     * [IndexOutOfBoundsException] is the carrier the executor already maps to
+     * ERR_BOUNDS — the same kind a missing `dict` key raises, both being "this
+     * collection holds nothing there".
+     */
+    internal fun readElement(array: kotlin.Array<Record>, index: Int): Record {
+        val record = array[index]
+        if (record === EmptyRecord) throw IndexOutOfBoundsException(
+            "array element $index was never assigned — `new array[T](n)` leaves cells of a " +
+                "class, enum, array or function element type empty; assign each one before reading it"
+        )
+        return record
     }
 
     /** True when [record] is a `data class` instance (per the program's metadata). */
