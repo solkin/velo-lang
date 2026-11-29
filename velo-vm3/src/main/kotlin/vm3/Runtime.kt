@@ -6,7 +6,7 @@ import core.NativeRegistry
 import core.SerializedProgram
 import kotlin.reflect.KClass
 
-/** JVM/Android embedding facade for the compact Velo VM. */
+/** JVM / Android embedding facade for the portable high-performance Velo VM. */
 class VeloRuntime(private val natives: NativeRegistry = NativeRegistry()) {
     private var actorFactory: (() -> DispatcherFactory)? = null
 
@@ -20,13 +20,13 @@ class VeloRuntime(private val natives: NativeRegistry = NativeRegistry()) {
     fun registerData(name: String, jvmClass: Class<*>): VeloRuntime = apply { natives.registerData(name, jvmClass) }
     fun getNativeRegistry(): NativeRegistry = natives
 
-    /** Provider is retained so every program gets a fresh placement backend. */
+    /** Provider is retained so every program run gets a fresh placement backend. */
     fun actorPlacement(factory: () -> DispatcherFactory): VeloRuntime = apply { actorFactory = factory }
 
     fun run(program: SerializedProgram): RunStats = run(program, null)
 
     fun run(program: SerializedProgram, onLoop: ((LoopHandle) -> Unit)?): RunStats {
-        val engine = engine(program, null)
+        val engine = buildEngine(program, null)
         return try {
             onLoop?.invoke(engine.loopHandle)
             engine.runBlocking()
@@ -37,7 +37,7 @@ class VeloRuntime(private val natives: NativeRegistry = NativeRegistry()) {
     }
 
     fun start(program: SerializedProgram, mainDispatcher: Dispatcher): ProgramHandle {
-        val engine = engine(program, mainDispatcher)
+        val engine = buildEngine(program, mainDispatcher)
         return try {
             engine.start()
         } catch (t: Throwable) {
@@ -46,10 +46,12 @@ class VeloRuntime(private val natives: NativeRegistry = NativeRegistry()) {
         }
     }
 
-    private fun engine(program: SerializedProgram, mainDispatcher: Dispatcher?): Engine {
+    private fun buildEngine(program: SerializedProgram, mainDispatcher: Dispatcher?): VmEngine {
         val factory = actorFactory?.invoke()
         return try {
-            Engine(program, natives, factory, mainDispatcher)
+            val host = JvmHostBridge(program, natives)
+            val compiled = ProgramLoader.load(program, host.nativeParamCounts)
+            VmEngine(compiled, host, factory, mainDispatcher).also { host.engine = it }
         } catch (t: Throwable) {
             factory?.shutdown()
             throw t
@@ -70,7 +72,7 @@ interface LoopHandle {
 }
 
 class ProgramHandle internal constructor(
-    private val engine: Engine,
+    private val engine: VmEngine,
     private val thread: Thread,
 ) {
     fun stop() = engine.stop()

@@ -1,33 +1,14 @@
 package vm3
 
-import core.NullPtr
-import core.Op
-import core.SerializedFrame
-
-internal object Uninitialized
+import java.util.Arrays
 
 /**
- * The `null` pointer literal. It implements [VPointer] so that reading or writing
- * through it is a null dereference (ERR_NULL) rather than an internal type error.
+ * Portable tagged value model.
+ *
+ * Primitives remain unboxed on the operand stack, inside lexical scopes /
+ * class instances, and inside homogeneous [VArray]s. A slot is `(tag, prim, ref)`:
+ * `TAG_UNINIT == 0` so freshly zeroed byte arrays read as uninitialized for free.
  */
-internal object NullPointerValue : VPointer {
-    override fun get(): Any? = throw NullPointerException("Dereferencing null pointer")
-    override fun set(value: Any?) = throw NullPointerException("Cannot assign through null pointer")
-}
-
-/** Fused superinstruction codes (kept above the 0x00..0xFF opcode range). */
-internal const val OP_GT_IF = 0x100
-internal const val OP_EQ_IF = 0x101
-
-// ---------------------------------------------------------------------------
-// Tagged value representation.
-//
-// Primitives never leave the interpreter boxed: a value lives as (tag, bits)
-// where `bits` is a raw Long and `tag` selects how to read it. Only genuine
-// reference types (String, VArray, InstanceValue, …) occupy the parallel
-// `ref` slot. TAG_UNINIT is 0 so a fresh ByteArray reads as "uninitialized"
-// for free — no fill() pass on every scope/frame.
-// ---------------------------------------------------------------------------
 internal const val TAG_UNINIT: Byte = 0
 internal const val TAG_REF: Byte = 1
 internal const val TAG_INT: Byte = 2
@@ -35,6 +16,8 @@ internal const val TAG_LONG: Byte = 3
 internal const val TAG_FLOAT: Byte = 4
 internal const val TAG_BOOL: Byte = 5
 internal const val TAG_BYTE: Byte = 6
+
+internal object Uninitialized
 
 internal fun tagOf(value: Any?): Byte = when (value) {
     is Int -> TAG_INT
@@ -54,263 +37,295 @@ internal fun primBitsOf(value: Any?): Long = when (value) {
     else -> 0L
 }
 
-/** Re-box a slot into a JVM object. Used only on cold boundaries (native, actor, pointers). */
-internal fun boxSlot(tag: Byte, bits: Long, ref: Any?): Any? = when (tag) {
+/** Materialise a tagged slot as a host object (used only on cold boundaries). */
+internal fun boxSlot(tag: Byte, prim: Long, ref: Any?): Any? = when (tag) {
     TAG_REF -> ref
-    TAG_INT -> bits.toInt()
-    TAG_LONG -> bits
-    TAG_FLOAT -> Float.fromBits(bits.toInt())
-    TAG_BOOL -> bits != 0L
-    TAG_BYTE -> bits.toByte()
+    TAG_INT -> prim.toInt()
+    TAG_LONG -> prim
+    TAG_FLOAT -> Float.fromBits(prim.toInt())
+    TAG_BOOL -> prim != 0L
+    TAG_BYTE -> prim.toByte()
     else -> throw VeloError("Read of an uninitialized value")
 }
 
-internal class FrameSpec(frame: SerializedFrame) {
-    @JvmField val num: Int = frame.num
-    @JvmField val ops: Array<Op> = frame.ops.toTypedArray()
-    @JvmField val vars: IntArray = frame.vars.toIntArray()
-
-    /** Per-op keys for ScopeEnter, precomputed once so a loop body's scope
-     *  no longer allocates a fresh IntArray every iteration. */
-    @JvmField val scopeKeys: Array<IntArray?> = arrayOfNulls<IntArray>(ops.size).also { arr ->
-        ops.forEachIndexed { i, op -> if (op is Op.ScopeEnter) arr[i] = IntArray(op.count) { op.base + it } }
-    }
-
-    /**
-     * True if this frame's environment can outlive the call — it captures itself
-     * into a closure (FrameLoad), freezes into an instance (Instance) or is
-     * aliased by a pointer (PtrRef). Such frames get a fresh Env; the common case
-     * (plain functions, loops) has its Env pooled and reused instead.
-     */
-    @JvmField val escapes: Boolean =
-        ops.any { it.opcode == 0x18 || it.opcode == 0x42 || it.opcode == 0x53 }
-
-    // Flat instruction stream: the dispatch code, a primary int operand and the
-    // Push-constant table are decoded once so the hot loop reads plain arrays
-    // instead of chasing Op objects and casting. `code` also carries fused
-    // superinstructions (OP_*).
-    @JvmField val code: IntArray
-    @JvmField val opA: IntArray
-    @JvmField val consts: Array<Any?>
-
-    init {
-        val n = ops.size
-        code = IntArray(n) { ops[it].opcode }
-        opA = IntArray(n)
-        consts = arrayOfNulls(n)
-        for (i in 0 until n) when (val op = ops[i]) {
-            is Op.Load -> opA[i] = op.index
-            is Op.Store -> opA[i] = op.index
-            is Op.If -> opA[i] = op.elseSkip
-            is Op.Move -> opA[i] = op.count
-            is Op.Frame -> opA[i] = op.num
-            is Op.PtrRef -> opA[i] = op.varIndex
-            is Op.TryEnter -> opA[i] = op.catchOffset
-            is Op.Push -> consts[i] = if (op.value === NullPtr) NullPointerValue else op.value
-            else -> Unit
-        }
-        // Basic-block-aware peephole: fuse `GT; If` (the common loop condition)
-        // when the If is not itself a jump target, so control can't land between.
-        val target = BooleanArray(n)
-        for (i in 0 until n) {
-            val t = when (val op = ops[i]) {
-                is Op.If -> i + 1 + op.elseSkip
-                is Op.Move -> i + 1 + op.count
-                else -> -1
-            }
-            if (t in 0 until n) target[t] = true
-        }
-        for (i in 0 until n - 1) {
-            if (target[i + 1] || code[i + 1] != 0x12) continue
-            if (code[i] == 0x1b) code[i] = OP_GT_IF
-            else if (code[i] == 0x0e) code[i] = OP_EQ_IF
-        }
-    }
-}
-
 /**
- * Lexical environment. Variable ids are program-global, so tiny linear maps
- * beat hash maps here.
+ * Unified lexical scope **and** class instance.
  *
- * Two layouts share one class:
- *  - **tagged** (the hot path): primitives stay unboxed in `tag`/`prim`/`ref`,
- *    so Load/Store never box. Non-escaping frames pool and [rebind]-reuse these,
- *    so the three arrays cost nothing per call.
- *  - **boxed** (`boxed != null`): a single `Any?` array. Used for frames whose
- *    Env escapes (a closure captures it, it freezes into an instance, or a
- *    pointer aliases it, see FrameSpec.escapes) — those aren't pooled, and one
- *    array is leaner than three when a fresh Env is unavoidable per object.
+ * Locals live in a dense contiguous slice `[base, base + slotCount)`, indexed
+ * in O(1) via `index - base`. Primitives stay unboxed in [tags]/[prims], and
+ * [refs] is allocated lazily on the first reference store so pure-primitive
+ * structs/frames carry zero reference arrays.
+ *
+ * When `Op.Instance` materialises a class frame, [classFrame] is stamped with
+ * the class frame number and the [Scope] itself is pushed as the instance
+ * value — eliminating a wrapper object per instance.
  */
-internal class Env private constructor(
-    @JvmField var keys: IntArray,
-    @JvmField var parent: Env?,
-    @JvmField var tag: ByteArray,
-    @JvmField var prim: LongArray,
-    @JvmField var ref: Array<Any?>,
-    @JvmField var boxed: Array<Any?>?,
+internal class Scope(
+    @JvmField var base: Int,
+    @JvmField var slotCount: Int,
+    @JvmField var parent: Scope?,
 ) {
     @JvmField var classFrame: Int = -1
+    @JvmField var tags: ByteArray = if (slotCount > 0) ByteArray(slotCount) else EMPTY_TAGS
+    @JvmField var prims: LongArray = if (slotCount > 0) LongArray(slotCount) else EMPTY_PRIMS
+    @JvmField var refs: Array<Any?>? = null
 
-    /** Reuse a pooled (always tagged) Env for a fresh activation. */
-    fun rebind(keys: IntArray, parent: Env?) {
-        this.keys = keys
+    /** Rebind a pooled non-escaping scope for a fresh activation. */
+    fun rebind(base: Int, slotCount: Int, parent: Scope?) {
+        this.base = base
+        this.slotCount = slotCount
         this.parent = parent
         this.classFrame = -1
-        if (tag.size < keys.size) {
-            tag = ByteArray(keys.size); prim = LongArray(keys.size); ref = arrayOfNulls(keys.size)
-        } else {
-            java.util.Arrays.fill(tag, 0, keys.size, TAG_UNINIT)
-            java.util.Arrays.fill(ref, 0, keys.size, null)
-        }
-    }
-
-    fun localIndex(index: Int): Int {
-        val k = keys
-        for (i in k.indices) if (k[i] == index) return i
-        return -1
-    }
-
-    // Boxed access for cold callers (pointers, data-class marshalling, method
-    // resolution); the hot Load/Store path reads the slots directly in Fiber.
-    fun get(index: Int): Any? {
-        var env: Env? = this
-        while (env != null) {
-            val at = env.localIndex(index)
-            if (at >= 0) {
-                val b = env.boxed
-                if (b != null) {
-                    val v = b[at]
-                    if (v === Uninitialized) throw VeloError("Variable $index is not initialized")
-                    return v
-                }
-                if (env.tag[at] == TAG_UNINIT) throw VeloError("Variable $index is not initialized")
-                return boxSlot(env.tag[at], env.prim[at], env.ref[at])
+        if (slotCount > 0) {
+            if (tags.size < slotCount) {
+                tags = ByteArray(slotCount)
+                prims = LongArray(slotCount)
+                refs = null
+            } else {
+                Arrays.fill(tags, 0, slotCount, TAG_UNINIT)
+                val r = refs
+                if (r != null) Arrays.fill(r, 0, minOf(r.size, slotCount), null)
             }
-            env = env.parent
         }
-        throw VeloError("Variable $index is not in scope")
     }
 
-    fun set(index: Int, value: Any?) {
-        var env: Env? = this
-        while (env != null) {
-            val at = env.localIndex(index)
-            if (at >= 0) {
-                val b = env.boxed
-                if (b != null) { b[at] = value; return }
+    /** Ensure the lazy reference array exists and covers [slotCount]. */
+    fun ensureRefs(): Array<Any?> {
+        val existing = refs
+        if (existing != null && existing.size >= slotCount) return existing
+        val fresh = arrayOfNulls<Any?>(maxOf(slotCount, tags.size))
+        if (existing != null) System.arraycopy(existing, 0, fresh, 0, existing.size)
+        refs = fresh
+        return fresh
+    }
+
+    /** Store a slot directly at local offset `0 <= slot < slotCount`. */
+    fun setLocal(slot: Int, tag: Byte, prim: Long, ref: Any?) {
+        val prev = tags[slot]
+        tags[slot] = tag
+        if (tag == TAG_REF) {
+            ensureRefs()[slot] = ref
+        } else {
+            prims[slot] = prim
+            if (prev == TAG_REF) refs?.set(slot, null)
+        }
+    }
+
+    /** Boxed read along the lexical chain (pointers, data-class marshalling, actors). */
+    fun getBoxed(index: Int): Any? {
+        var s: Scope? = this
+        while (s != null) {
+            val k = index - s.base
+            if (k >= 0 && k < s.slotCount) {
+                val t = s.tags[k]
+                if (t != TAG_UNINIT) return boxSlot(t, s.prims[k], s.refs?.get(k))
+            }
+            s = s.parent
+        }
+        throw VeloError("Variable $index is not initialized")
+    }
+
+    /** Boxed write along the lexical chain (pointers). */
+    fun setBoxed(index: Int, value: Any?) {
+        var s: Scope? = this
+        while (s != null) {
+            val k = index - s.base
+            if (k >= 0 && k < s.slotCount) {
                 val t = tagOf(value)
-                env.tag[at] = t
-                env.prim[at] = primBitsOf(value)
-                env.ref[at] = if (t == TAG_REF) value else null
+                s.setLocal(k, t, primBitsOf(value), if (t == TAG_REF) value else null)
                 return
             }
-            env = env.parent
+            s = s.parent
         }
         throw VeloError("Variable $index is not in scope")
+    }
+
+    /** Find the nearest enclosing class instance's frame number for `Op.MethodLoad`. */
+    fun findClassFrame(): Int {
+        var s: Scope? = this
+        while (s != null) {
+            if (s.classFrame >= 0) return s.classFrame
+            s = s.parent
+        }
+        throw VeloError("Receiver class cannot be identified")
     }
 
     companion object {
-        private val EMPTY_TAG = ByteArray(0)
-        private val EMPTY_PRIM = LongArray(0)
-        private val EMPTY_REF = arrayOfNulls<Any?>(0)
-
-        fun tagged(keys: IntArray, parent: Env?): Env =
-            Env(keys, parent, ByteArray(keys.size), LongArray(keys.size), arrayOfNulls(keys.size), null)
-
-        fun boxed(keys: IntArray, parent: Env?): Env =
-            Env(keys, parent, EMPTY_TAG, EMPTY_PRIM, EMPTY_REF, arrayOfNulls<Any?>(keys.size).also { it.fill(Uninitialized) })
+        private val EMPTY_TAGS = ByteArray(0)
+        private val EMPTY_PRIMS = LongArray(0)
     }
 }
 
-internal interface TaskOwner {
-    val isMain: Boolean
-    val suspends: Boolean
-    fun submit(task: Runnable)
-    fun isCurrentThread(): Boolean
-}
-
-internal class FuncValue(val frame: FrameSpec, val captured: Env, val owner: TaskOwner)
-internal class CallbackValue(val function: FuncValue)
-internal class InstanceValue(val classFrame: Int, val env: Env)
-internal class NativeValue(val value: Any, val veloName: String)
-
 /**
- * Adaptive array. Velo arrays are statically typed, so an `array[int]` only ever
- * holds ints — we back it with a primitive [LongArray] (raw bits, same encoding
- * as the operand stack, so element load/store is a plain long copy with no
- * boxing). `kind` starts UNINIT and is fixed by the first store; a reference or
- * a mixed-type store (tuples, `array[Any]`) promotes the backing to a boxed
- * `Array<Any?>`. Uninitialised cells read as null — matching the reference VM,
- * whose arrays are null-filled.
+ * Type-specialized adaptive array (also backs tuples).
+ *
+ * Starts unspecialized (`TAG_UNINIT`, zero backing array allocated). On the
+ * first fill or store it specializes [backing] to the tightest primitive array
+ * (`IntArray`, `LongArray`, `FloatArray`, `ByteArray`, `BooleanArray`) or
+ * `Array<Any?>` for references. A mixed-type store (tuples, `array[any]`)
+ * promotes cleanly to `Array<Any?>`. Keeping a single [backing] field keeps
+ * the header compact (24 bytes on 64-bit JVM/ART).
  */
 internal class VArray(@JvmField val size: Int) {
     @JvmField var kind: Byte = TAG_UNINIT
-    @JvmField var prim: LongArray? = null
-    @JvmField var obj: Array<Any?>? = null
+    @JvmField var backing: Any? = null
 
-    fun get(index: Int): Any? {
-        if (index < 0 || index >= size) throw ArrayIndexOutOfBoundsException("Index $index out of bounds for length $size")
+    fun checkBounds(index: Int) {
+        if (index < 0 || index >= size) {
+            throw ArrayIndexOutOfBoundsException("Index $index out of bounds for length $size")
+        }
+    }
+
+    /** Boxed read; returns `null` for unassigned cells (used by cold/marshal paths). */
+    @Suppress("UNCHECKED_CAST")
+    fun getOrNull(index: Int): Any? {
+        checkBounds(index)
         return when (kind) {
             TAG_UNINIT -> null
-            TAG_REF -> obj!![index]
-            else -> boxSlot(kind, prim!![index], null)
+            TAG_INT -> (backing as IntArray)[index]
+            TAG_LONG -> (backing as LongArray)[index]
+            TAG_FLOAT -> (backing as FloatArray)[index]
+            TAG_BYTE -> (backing as ByteArray)[index]
+            TAG_BOOL -> (backing as BooleanArray)[index]
+            else -> (backing as Array<Any?>)[index]
         }
     }
 
-    fun set(index: Int, value: Any?) {
-        if (index < 0 || index >= size) throw ArrayIndexOutOfBoundsException("Index $index out of bounds for length $size")
+    /** Boxed read for Velo program semantics: unassigned cells raise ERR_BOUNDS. */
+    fun getChecked(index: Int): Any = getOrNull(index) ?: throw unassignedElement(index)
+
+    /** Boxed write (cold callers: pointers, host bridge). */
+    fun setBoxed(index: Int, value: Any?) {
+        checkBounds(index)
         val t = tagOf(value)
-        when {
-            kind == TAG_REF -> obj!![index] = value
-            kind == t -> prim!![index] = primBitsOf(value)
-            kind == TAG_UNINIT -> {
-                specialize(t)
-                if (t == TAG_REF) obj!![index] = value else prim!![index] = primBitsOf(value)
+        setSlot(index, t, primBitsOf(value), if (t == TAG_REF) value else null)
+    }
+
+    /** Unboxed tagged write on the hot path. */
+    @Suppress("UNCHECKED_CAST")
+    fun setSlot(index: Int, tag: Byte, prim: Long, ref: Any?) {
+        checkBounds(index)
+        if (kind == TAG_UNINIT) specialize(tag)
+        if (kind == tag) {
+            when (tag) {
+                TAG_INT -> (backing as IntArray)[index] = prim.toInt()
+                TAG_LONG -> (backing as LongArray)[index] = prim
+                TAG_FLOAT -> (backing as FloatArray)[index] = Float.fromBits(prim.toInt())
+                TAG_BYTE -> (backing as ByteArray)[index] = prim.toByte()
+                TAG_BOOL -> (backing as BooleanArray)[index] = prim != 0L
+                else -> (backing as Array<Any?>)[index] = ref
             }
-            else -> { promoteToObj(); obj!![index] = value }
-        }
-    }
-
-    internal fun specialize(t: Byte) {
-        kind = t
-        if (t == TAG_REF) obj = arrayOfNulls(size) else prim = LongArray(size)
-    }
-
-    internal fun promoteToObj() {
-        val boxed = arrayOfNulls<Any?>(size)
-        val p = prim
-        if (p != null) { val k = kind; for (i in 0 until size) boxed[i] = boxSlot(k, p[i], null) }
-        obj = boxed; prim = null; kind = TAG_REF
-    }
-
-    /** Set every cell to [value] — `Op.ArrFill`, the memset behind `new array[T](n)`. */
-    fun fill(value: Any?) {
-        val t = tagOf(value)
-        if (kind == TAG_UNINIT) specialize(t)
-        if (kind == t && t != TAG_REF) {
-            java.util.Arrays.fill(prim!!, primBitsOf(value))
         } else {
             if (kind != TAG_REF) promoteToObj()
-            java.util.Arrays.fill(obj!!, value)
+            (backing as Array<Any?>)[index] = if (tag == TAG_REF) ref else boxSlot(tag, prim, ref)
+        }
+    }
+
+    /** Set every cell to a tagged value (`Op.ArrFill`). */
+    @Suppress("UNCHECKED_CAST")
+    fun fillSlot(tag: Byte, prim: Long, ref: Any?) {
+        val fresh = kind == TAG_UNINIT
+        if (fresh) specialize(tag)
+        if (kind == tag) {
+            // Fresh JVM primitive arrays are already zero-filled; skip redundant memset.
+            when (tag) {
+                TAG_INT -> { val v = prim.toInt(); if (!fresh || v != 0) Arrays.fill(backing as IntArray, v) }
+                TAG_LONG -> if (!fresh || prim != 0L) Arrays.fill(backing as LongArray, prim)
+                TAG_FLOAT -> if (!fresh || prim != 0L) Arrays.fill(backing as FloatArray, Float.fromBits(prim.toInt()))
+                TAG_BYTE -> { val v = prim.toByte(); if (!fresh || v != 0.toByte()) Arrays.fill(backing as ByteArray, v) }
+                TAG_BOOL -> { val v = prim != 0L; if (!fresh || v) Arrays.fill(backing as BooleanArray, v) }
+                else -> if (!fresh || ref != null) Arrays.fill(backing as Array<Any?>, ref)
+            }
+        } else {
+            if (kind != TAG_REF) promoteToObj()
+            Arrays.fill(backing as Array<Any?>, if (tag == TAG_REF) ref else boxSlot(tag, prim, ref))
         }
     }
 
     fun copyInto(dst: VArray, srcPos: Int, dstPos: Int, length: Int) {
         if (length == 0) return
-        if (kind != TAG_UNINIT && kind != TAG_REF && dst.kind == TAG_UNINIT) dst.specialize(kind)
-        when {
-            kind == dst.kind && kind != TAG_UNINIT && kind != TAG_REF ->
-                System.arraycopy(prim!!, srcPos, dst.prim!!, dstPos, length)
-            kind == TAG_REF && dst.kind == TAG_REF ->
-                System.arraycopy(obj!!, srcPos, dst.obj!!, dstPos, length)
-            else -> for (i in 0 until length) dst.set(dstPos + i, get(srcPos + i))
+        if (kind != TAG_UNINIT && dst.kind == TAG_UNINIT) dst.specialize(kind)
+        if (kind == dst.kind && kind != TAG_UNINIT) {
+            System.arraycopy(backing!!, srcPos, dst.backing!!, dstPos, length)
+            return
+        }
+        if (this === dst && dstPos > srcPos) {
+            for (i in length - 1 downTo 0) dst.setBoxed(dstPos + i, getOrNull(srcPos + i))
+        } else {
+            for (i in 0 until length) dst.setBoxed(dstPos + i, getOrNull(srcPos + i))
         }
     }
+
+    fun cloneShallowPrimitives(): VArray {
+        val copy = VArray(size)
+        copy.kind = kind
+        copy.backing = when (kind) {
+            TAG_INT -> (backing as IntArray).copyOf()
+            TAG_LONG -> (backing as LongArray).copyOf()
+            TAG_FLOAT -> (backing as FloatArray).copyOf()
+            TAG_BYTE -> (backing as ByteArray).copyOf()
+            TAG_BOOL -> (backing as BooleanArray).copyOf()
+            else -> null
+        }
+        return copy
+    }
+
+    internal fun specialize(t: Byte) {
+        kind = t
+        backing = when (t) {
+            TAG_INT -> IntArray(size)
+            TAG_LONG -> LongArray(size)
+            TAG_FLOAT -> FloatArray(size)
+            TAG_BYTE -> ByteArray(size)
+            TAG_BOOL -> BooleanArray(size)
+            else -> arrayOfNulls<Any?>(size)
+        }
+    }
+
+    internal fun promoteToObj() {
+        val boxed = arrayOfNulls<Any?>(size)
+        when (kind) {
+            TAG_INT -> { val a = backing as IntArray; for (i in 0 until size) boxed[i] = a[i] }
+            TAG_LONG -> { val a = backing as LongArray; for (i in 0 until size) boxed[i] = a[i] }
+            TAG_FLOAT -> { val a = backing as FloatArray; for (i in 0 until size) boxed[i] = a[i] }
+            TAG_BYTE -> { val a = backing as ByteArray; for (i in 0 until size) boxed[i] = a[i] }
+            TAG_BOOL -> { val a = backing as BooleanArray; for (i in 0 until size) boxed[i] = a[i] }
+            else -> {}
+        }
+        backing = boxed
+        kind = TAG_REF
+    }
 }
+
+/** A Velo function value: bytecode [spec], captured lexical [captured] scope, and owning actor [owner]. */
+internal class FuncValue(
+    @JvmField val spec: FrameSpec,
+    @JvmField val captured: Scope?,
+    @JvmField val owner: TaskOwner,
+)
+
+/** A function value pinned to its owner actor when crossing an actor boundary. */
+internal class CallbackValue(@JvmField val func: FuncValue)
+
+/** An opaque host native object paired with its registered Velo class name. */
+internal class NativeHandle(
+    @JvmField val value: Any,
+    @JvmField val veloName: String,
+) {
+    override fun equals(other: Any?): Boolean = other is NativeHandle && value == other.value
+    override fun hashCode(): Int = value.hashCode()
+}
+
+// ---- Pointers ----
 
 internal interface VPointer {
     fun get(): Any?
     fun set(value: Any?)
+}
+
+internal object NullPointer : VPointer {
+    override fun get(): Any? = throw NullPointerException("Dereferencing null pointer")
+    override fun set(value: Any?) = throw NullPointerException("Cannot assign through null pointer")
 }
 
 internal class BoxPointer(private var value: Any?) : VPointer {
@@ -318,30 +333,29 @@ internal class BoxPointer(private var value: Any?) : VPointer {
     override fun set(value: Any?) { this.value = value }
 }
 
-internal class EnvPointer(private val env: Env, private val index: Int) : VPointer {
-    override fun get(): Any? = env.get(index)
-    override fun set(value: Any?) = env.set(index, value)
+internal class ScopePointer(private val scope: Scope, private val index: Int) : VPointer {
+    override fun get(): Any? = scope.getBoxed(index)
+    override fun set(value: Any?) = scope.setBoxed(index, value)
 }
 
 internal class ArrayPointer(private val array: VArray, private val index: Int) : VPointer {
-    // Same rule as the array-load op: a cell that was never assigned is not a value.
-    override fun get(): Any? = array.get(index) ?: throw unassignedElement(index)
-    override fun set(value: Any?) = array.set(index, value)
+    override fun get(): Any? = array.getChecked(index)
+    override fun set(value: Any?) = array.setBoxed(index, value)
 }
 
-/**
- * Reading an array cell that was never assigned.
- *
- * `new array[T](n)` fills itself with T's default whenever T has one, so a cell
- * is only unassigned for an element type that has none — a class, enum, nested
- * array or function. Reporting it here, at the read, is what keeps the emptiness
- * from escaping into a later op, where it would surface as a host type error
- * naming JVM classes the program never mentioned.
- *
- * [IndexOutOfBoundsException] is the carrier the engine already maps to
- * ERR_BOUNDS — the same kind a missing `dict` key raises, both being "this
- * collection holds nothing there".
- */
+// ---- Try / Catch ----
+
+internal class Handler(
+    @JvmField val catchPc: Int,
+    @JvmField val savedScope: Scope?,
+    @JvmField val savedSp: Int,
+)
+
+internal class VeloThrow(
+    val error: Any?,
+    override val message: String?,
+) : RuntimeException(message)
+
 internal fun unassignedElement(index: Int): IndexOutOfBoundsException = IndexOutOfBoundsException(
     "array element $index was never assigned — `new array[T](n)` leaves cells of a " +
         "class, enum, array or function element type empty; assign each one before reading it"
