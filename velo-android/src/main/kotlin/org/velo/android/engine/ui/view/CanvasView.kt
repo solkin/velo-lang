@@ -166,7 +166,12 @@ internal class VeloCanvasView(context: Context) : View(context) {
         // Snapshot the op references under the lock, then rasterise outside it so the worker
         // can keep building the next frame without contending on the whole draw pass.
         val frame = synchronized(opsLock) { ops.toList() }
+        // Ancestor containers disable clipping so elevated shadows aren't sliced off; clip the
+        // canvas to its own bounds so scrolling sprites never bleed into surrounding padding.
+        val save = canvas.save()
+        canvas.clipRect(0, 0, width, height)
         for (op in frame) op.draw(canvas)
+        canvas.restoreToCount(save)
     }
 
     /** True once the program has wired any pointer/tap callback — i.e. the canvas wants gestures. */
