@@ -1,0 +1,243 @@
+# Pure-Velo conversation, roster, presence, and debug log store for XMPP.
+#
+# Zero UI or IO dependencies — shared cleanly by Android UI, CLI, and tests.
+
+import "xmpp_client"
+
+let MAX_LOG_LINES = 80
+
+class XmppStore() {
+    array[str] contactOrder = new array[str]{}
+    array[str] pendingRequests = new array[str]{}
+    dict[str:str] names = new dict[str:str]{}
+    dict[str:str] shows = new dict[str:str]{}
+    dict[str:str] statuses = new dict[str:str]{}
+    dict[str:int] unread = new dict[str:int]{}
+    dict[str:str] lastPreview = new dict[str:str]{}
+    dict[str:array[XmppMessage]] chats = new dict[str:array[XmppMessage]]{}
+    array[str] xmlLog = new array[str]{}
+    str activePeer = ""
+
+    func clear() void {
+        contactOrder = new array[str]{}
+        pendingRequests = new array[str]{}
+        names = new dict[str:str]{}
+        shows = new dict[str:str]{}
+        statuses = new dict[str:str]{}
+        unread = new dict[str:int]{}
+        lastPreview = new dict[str:str]{}
+        chats = new dict[str:array[XmppMessage]]{}
+        activePeer = ""
+    }
+
+    func hasSubscriptionRequest(str jid) bool {
+        str bare = bareJid(jid)
+        int i = 0
+        while (i < pendingRequests.len()) {
+            if (pendingRequests[i] == bare) { return true }
+            i += 1
+        }
+        return false
+    }
+
+    func addSubscriptionRequest(str jid) void {
+        str bare = bareJid(jid)
+        if (bare.len() == 0 || hasSubscriptionRequest(bare)) { return }
+        pendingRequests = pendingRequests.con(new array[str]{bare})
+    }
+
+    func removeSubscriptionRequest(str jid) void {
+        str bare = bareJid(jid)
+        array[str] next = new array[str]{}
+        int i = 0
+        while (i < pendingRequests.len()) {
+            if (pendingRequests[i] != bare) {
+                next = next.con(new array[str]{pendingRequests[i]})
+            }
+            i += 1
+        }
+        pendingRequests = next
+    }
+
+    func pendingRequestCount() int {
+        return pendingRequests.len()
+    }
+
+    func pendingRequestAt(int index) str {
+        if (index < 0 || index >= pendingRequests.len()) { return "" }
+        return pendingRequests[index]
+    }
+
+    func ensureContact(str jid) void {
+        str bare = bareJid(jid)
+        if (bare.len() == 0) { return }
+        if (shows.key(bare)) { return }
+        contactOrder = contactOrder.con(new array[str]{bare})
+        shows[bare] = "offline"
+        statuses[bare] = ""
+        unread[bare] = 0
+        lastPreview[bare] = ""
+    }
+
+    func removeContact(str jid) void {
+        str bare = bareJid(jid)
+        array[str] next = new array[str]{}
+        int i = 0
+        while (i < contactOrder.len()) {
+            if (contactOrder[i] != bare) {
+                next = next.con(new array[str]{contactOrder[i]})
+            }
+            i += 1
+        }
+        contactOrder = next
+        shows.del(bare)
+        statuses.del(bare)
+        names.del(bare)
+        unread.del(bare)
+        lastPreview.del(bare)
+    }
+
+    func mergeRoster(array[XmppContact] items) void {
+        int i = 0
+        while (i < items.len()) {
+            XmppContact c = items[i]
+            if (c.subscription == "remove") {
+                removeContact(c.jid)
+            } else {
+                ensureContact(c.jid)
+                if (c.name.len() > 0) { names[c.jid] = c.name }
+            }
+            i += 1
+        }
+    }
+
+    func updatePresence(str jid, str show, str status) void {
+        str bare = bareJid(jid)
+        if (bare.len() == 0) { return }
+        ensureContact(bare)
+        shows[bare] = show
+        statuses[bare] = status
+    }
+
+    func addMessage(XmppMessage msg) void {
+        str peer = bareJid(msg.peer)
+        if (peer.len() == 0) { return }
+        ensureContact(peer)
+        array[XmppMessage] list = new array[XmppMessage]{}
+        if (chats.key(peer)) {
+            list = chats[peer]
+        }
+        chats[peer] = list.con(new array[XmppMessage]{msg})
+        lastPreview[peer] = msg.body
+        if (!msg.outgoing && activePeer != peer) {
+            int cur = if unread.key(peer) then unread[peer] else 0
+            unread[peer] = cur + 1
+        }
+    }
+
+    func openChat(str jid) void {
+        str bare = bareJid(jid)
+        ensureContact(bare)
+        activePeer = bare
+        unread[bare] = 0
+    }
+
+    func closeChat() void {
+        activePeer = ""
+    }
+
+    func appendLog(str direction, str xml) void {
+        str entry = direction + " " + xml
+        if (entry.len() > 240) {
+            entry = entry.sub(0, 240) + "..."
+        }
+        xmlLog = xmlLog.con(new array[str]{entry})
+        if (xmlLog.len() > MAX_LOG_LINES) {
+            xmlLog = xmlLog.sub(xmlLog.len() - MAX_LOG_LINES, xmlLog.len())
+        }
+    }
+
+    func displayName(str jid) str {
+        if (names.key(jid) && names[jid].len() > 0) {
+            return names[jid]
+        }
+        return jid
+    }
+
+    func presenceBadge(str show) str {
+        if (show == "online" || show == "chat") { return "●" }
+        if (show == "away" || show == "xa") { return "◐" }
+        if (show == "dnd") { return "⊘" }
+        return "○"
+    }
+
+    func presenceLabel(str jid) str {
+        str sh = if shows.key(jid) then shows[jid] else "offline"
+        str st = if statuses.key(jid) then statuses[jid] else ""
+        if (st.len() > 0) {
+            return presenceBadge(sh) + " " + sh + " — " + st
+        }
+        return presenceBadge(sh) + " " + sh
+    }
+
+    func contactCount() int {
+        return contactOrder.len()
+    }
+
+    func contactAt(int index) str {
+        if (index < 0 || index >= contactOrder.len()) { return "" }
+        return contactOrder[index]
+    }
+
+    func contactRows() array[str] {
+        array[str] rows = new array[str](contactOrder.len())
+        int i = 0
+        while (i < contactOrder.len()) {
+            str jid = contactOrder[i]
+            str sh = if shows.key(jid) then shows[jid] else "offline"
+            int u = if unread.key(jid) then unread[jid] else 0
+            str title = presenceBadge(sh) + " " + displayName(jid)
+            if (u > 0) { title = title + " (" + u.str() + ")" }
+            str preview = if lastPreview.key(jid) then lastPreview[jid] else ""
+            if (preview.len() > 42) { preview = preview.sub(0, 42) + "..." }
+            if (preview.len() > 0) {
+                rows[i] = title + "\n" + preview
+            } else {
+                str st = if statuses.key(jid) then statuses[jid] else ""
+                if (st.len() > 0) {
+                    rows[i] = title + "\n" + st
+                } else {
+                    rows[i] = title + "\n" + sh
+                }
+            }
+            i += 1
+        }
+        return rows
+    }
+
+    func chatRows(str peer) array[str] {
+        if (!chats.key(peer)) {
+            return new array[str]{"No messages yet. Say hello!"}
+        }
+        array[XmppMessage] list = chats[peer]
+        if (list.len() == 0) {
+            return new array[str]{"No messages yet. Say hello!"}
+        }
+        array[str] rows = new array[str](list.len())
+        int i = 0
+        while (i < list.len()) {
+            XmppMessage m = list[i]
+            str who = if m.outgoing then "You" else displayName(peer)
+            rows[i] = who + ": " + m.body
+            i += 1
+        }
+        return rows
+    }
+
+    func logRows() array[str] {
+        if (xmlLog.len() == 0) {
+            return new array[str]{"No XML traffic yet."}
+        }
+        return xmlLog
+    }
+}

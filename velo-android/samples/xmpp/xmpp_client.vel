@@ -1,0 +1,486 @@
+# Pure-Velo RFC 6120 / RFC 6121 XMPP client engine.
+#
+# Depends ONLY on `xmpp_xml` and the standard `Socket` native (zero UI or Terminal
+# references), so the exact same engine drives Android UI, CLI tools, and automated tests.
+
+import "xmpp_xml"
+
+# ---- Models & listener contract -------------------------------------------------------------
+
+data class XmppConfig(str jid, str password, str host, int port, bool directTls, str resource) {}
+
+data class XmppMessage(str peer, str sender, str body, bool outgoing) {}
+
+data class XmppContact(str jid, str name, str subscription, str show, str status) {}
+
+# Structural event sink implemented by any frontend (Android Material3 UI, CLI, tests).
+interface XmppListener {
+    func onState(str state, str detail) void
+    func onMessage(XmppMessage msg) void
+    func onRoster(array[XmppContact] contacts) void
+    func onPresence(str jid, str show, str status) void
+    func onSubscribeRequest(str jid) void
+    func onLog(str direction, str xml) void
+    func onError(str message) void
+}
+
+# ---- JID helpers ----------------------------------------------------------------------------
+
+func bareJid(str jid) str {
+    int slash = strIndexOf(jid, "/")
+    if (slash < 0) { return strTrim(jid) }
+    return strTrim(jid.sub(0, slash))
+}
+
+func jidLocal(str jid) str {
+    str bare = bareJid(jid)
+    int at = strIndexOf(bare, "@")
+    if (at <= 0) { return "" }
+    return bare.sub(0, at)
+}
+
+func jidDomain(str jid) str {
+    str bare = bareJid(jid)
+    int at = strIndexOf(bare, "@")
+    if (at < 0 || at + 1 >= bare.len()) { return "" }
+    return bare.sub(at + 1, bare.len())
+}
+
+# ---- XMPP Client Engine ---------------------------------------------------------------------
+
+class XmppClient(XmppListener listener) {
+    Socket sock = new Socket()
+    XmlStreamParser parser = new XmlStreamParser()
+
+    str state = "Disconnected"
+    str localPart = ""
+    str domain = ""
+    str password = ""
+    str resource = "velo"
+    str fullJid = ""
+
+    bool active = false
+    bool tlsActive = false
+    bool authenticated = false
+    bool bound = false
+    bool needsSession = false
+    int nextId = 1
+    int connGen = 0
+
+    func currentState() str { return state }
+    func currentJid() str { return fullJid }
+    func isOnline() bool { return state == "Online" }
+
+    func setState(str next, str detail) void {
+        state = next
+        listener.onState(next, detail)
+    }
+
+    func genId(str prefix) str {
+        str id = prefix + "_" + nextId.str()
+        nextId += 1
+        return id
+    }
+
+    func disconnect() void {
+        if (!active && state == "Disconnected") { return }
+        connGen += 1
+        if (active) {
+            try {
+                listener.onLog(">>>", "</stream:stream>")
+                sock.write("</stream:stream>")
+            } catch (Error e) {
+                # Ignore write errors while closing.
+            }
+        }
+        active = false
+        tlsActive = false
+        authenticated = false
+        bound = false
+        try {
+            sock.close()
+        } catch (Error e) {
+            # Ignore close errors.
+        }
+        setState("Disconnected", "Disconnected")
+    }
+
+    func sendRawLogged(str xml, str logText) void {
+        if (!active) { return }
+        listener.onLog(">>>", logText)
+        try {
+            sock.write(xml)
+        } catch (Error e) {
+            listener.onError("Send failed: " + e.message)
+            disconnect()
+        }
+    }
+
+    func sendRaw(str xml) void {
+        sendRawLogged(xml, xml)
+    }
+
+    func openStream() void {
+        parser.reset()
+        str hdr = "<?xml version='1.0'?>" +
+            "<stream:stream to='" + xmlEscape(domain) + "' " +
+            "xmlns='jabber:client' " +
+            "xmlns:stream='http://etherx.jabber.org/streams' " +
+            "version='1.0'>"
+        sendRaw(hdr)
+    }
+
+    func sendMessage(str toJid, str body) void {
+        str target = bareJid(toJid)
+        str text = strTrim(body)
+        if (!isOnline() || target.len() == 0 || text.len() == 0) { return }
+        str id = genId("msg")
+        str xml = "<message type='chat' id='" + id + "' to='" + xmlEscape(target) + "'>" +
+            "<body>" + xmlEscape(text) + "</body></message>"
+        sendRaw(xml)
+        listener.onMessage(new XmppMessage(target, fullJid, text, true))
+    }
+
+    func setPresence(str show, str status) void {
+        if (!isOnline()) { return }
+        str xml = "<presence>"
+        if (show.len() > 0 && show != "online") {
+            xml = xml + "<show>" + xmlEscape(show) + "</show>"
+        }
+        if (status.len() > 0) {
+            xml = xml + "<status>" + xmlEscape(status) + "</status>"
+        }
+        xml = xml + "</presence>"
+        sendRaw(xml)
+    }
+
+    func requestRoster() void {
+        if (!isOnline()) { return }
+        sendRaw("<iq type='get' id='roster_1'><query xmlns='jabber:iq:roster'/></iq>")
+    }
+
+    func subscribeContact(str toJid) void {
+        str target = bareJid(toJid)
+        if (!isOnline() || target.len() == 0) { return }
+        str id = genId("add")
+        sendRaw("<iq type='set' id='" + id + "'><query xmlns='jabber:iq:roster'><item jid='" + xmlEscape(target) + "'/></query></iq>")
+        sendRaw("<presence type='subscribe' to='" + xmlEscape(target) + "'/>")
+    }
+
+    func approveSubscription(str toJid) void {
+        str target = bareJid(toJid)
+        if (!isOnline() || target.len() == 0) { return }
+        sendRaw("<presence type='subscribed' to='" + xmlEscape(target) + "'/>")
+    }
+
+    func declineSubscription(str toJid) void {
+        str target = bareJid(toJid)
+        if (!isOnline() || target.len() == 0) { return }
+        sendRaw("<presence type='unsubscribed' to='" + xmlEscape(target) + "'/>")
+    }
+
+    # ---- Stanza handlers --------------------------------------------------------------------
+
+    func handleFeatures(XmlNode node) void {
+        if (!tlsActive && node.hasChild("starttls")) {
+            setState("TlsUpgrading", "Starting TLS")
+            sendRaw("<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>")
+            return
+        }
+        if (!authenticated && node.hasChild("mechanisms")) {
+            ptr[XmlNode] mPtr = node.child("mechanisms")
+            if (mPtr != null) {
+                XmlNode mechs = *mPtr
+                array[XmlNode] items = mechs.childrenNamed("mechanism")
+                bool hasPlain = false
+                str offered = ""
+                int i = 0
+                while (i < items.len()) {
+                    str mName = strTrim(items[i].text)
+                    if (offered.len() > 0) { offered = offered + ", " }
+                    offered = offered + mName
+                    if (mName == "PLAIN") { hasPlain = true }
+                    i += 1
+                }
+                if (!hasPlain) {
+                    listener.onError("Server requires unsupported SASL mechanism (offered: " + offered + ")")
+                    disconnect()
+                    return
+                }
+            }
+            setState("Authenticating", "SASL PLAIN")
+            str b64 = saslPlainBase64(localPart, password)
+            sendRawLogged(
+                "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>" + b64 + "</auth>",
+                "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>[redacted]</auth>"
+            )
+            return
+        }
+        if (authenticated && !bound && node.hasChild("bind")) {
+            needsSession = node.hasChild("session")
+            setState("Binding", "Binding resource")
+            sendRaw("<iq type='set' id='bind_1'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><resource>" + xmlEscape(resource) + "</resource></bind></iq>")
+            return
+        }
+    }
+
+    func handleTlsProceed() void {
+        try {
+            sock.startTls(domain)
+            tlsActive = true
+            setState("Authenticating", "TLS established")
+            openStream()
+        } catch (Error e) {
+            listener.onError("TLS upgrade failed: " + e.message)
+            disconnect()
+        }
+    }
+
+    func handleFailure(XmlNode node) void {
+        str reason = "Authentication failed"
+        if (node.children.len() > 0) {
+            reason = "Auth failed: " + node.children[0].localName()
+        }
+        listener.onError(reason)
+        disconnect()
+    }
+
+    func handleStreamError(XmlNode node) void {
+        str reason = "Stream error"
+        if (node.children.len() > 0) {
+            reason = "Stream error: " + node.children[0].localName()
+        }
+        listener.onError(reason)
+        disconnect()
+    }
+
+    func handleIq(XmlNode node) void {
+        str iqType = node.attr("type")
+        str id = node.attr("id")
+        str from = node.attr("from")
+
+        # XEP-0199 Server Ping — answer immediately so servers keep the session alive.
+        if (iqType == "get" && node.hasChild("ping")) {
+            str toAttr = if from.len() > 0 then " to='" + xmlEscape(from) + "'" else ""
+            sendRaw("<iq type='result' id='" + xmlEscape(id) + "'" + toAttr + "/>")
+            return
+        }
+
+        if (iqType == "get") {
+            str toAttr = if from.len() > 0 then " to='" + xmlEscape(from) + "'" else ""
+            sendRaw("<iq type='error' id='" + xmlEscape(id) + "'" + toAttr + "><error type='cancel'><service-unavailable xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/></error></iq>")
+            return
+        }
+
+        if (iqType == "result" && id == "bind_1") {
+            ptr[XmlNode] bPtr = node.child("bind")
+            if (bPtr != null) {
+                XmlNode bindNode = *bPtr
+                str j = strTrim(bindNode.childText("jid"))
+                if (j.len() > 0) { fullJid = j }
+            }
+            bound = true
+            if (needsSession) {
+                sendRaw("<iq type='set' id='sess_1'><session xmlns='urn:ietf:params:xml:ns:xmpp-session'/></iq>")
+            }
+            setState("Online", fullJid)
+            requestRoster()
+            setPresence("online", "Velo XMPP")
+            return
+        }
+
+        # Roster result or roster push (`<query xmlns='jabber:iq:roster'>`).
+        if (node.hasChild("query")) {
+            ptr[XmlNode] qPtr = node.child("query")
+            if (qPtr != null) {
+                XmlNode q = *qPtr
+                if (q.attr("xmlns") == "jabber:iq:roster" || id == "roster_1") {
+                    array[XmlNode] rawItems = q.childrenNamed("item")
+                    array[XmppContact] contacts = new array[XmppContact]{}
+                    int i = 0
+                    while (i < rawItems.len()) {
+                        XmlNode it = rawItems[i]
+                        str cj = bareJid(it.attr("jid"))
+                        if (cj.len() > 0) {
+                            str cn = it.attr("name")
+                            str sub = it.attr("subscription")
+                            contacts = contacts.con(new array[XmppContact]{
+                                new XmppContact(cj, cn, sub, "offline", "")
+                            })
+                        }
+                        i += 1
+                    }
+                    listener.onRoster(contacts)
+                    if (iqType == "set" && id.len() > 0) {
+                        sendRaw("<iq type='result' id='" + xmlEscape(id) + "'/>")
+                    }
+                }
+            }
+            return
+        }
+
+        if (iqType == "error" && id == "bind_1") {
+            listener.onError("Resource bind rejected by server")
+            disconnect()
+        }
+    }
+
+    func handleMessage(XmlNode node) void {
+        str msgType = node.attr("type")
+        str from = node.attr("from")
+        str body = node.childText("body")
+        if (msgType == "error") {
+            str errText = body
+            if (errText.len() == 0) { errText = "Message delivery error from " + from }
+            listener.onError(errText)
+            return
+        }
+        if (body.len() == 0) { return }
+        str peer = bareJid(from)
+        if (peer.len() == 0) { return }
+        listener.onMessage(new XmppMessage(peer, from, body, false))
+    }
+
+    func handlePresence(XmlNode node) void {
+        str from = node.attr("from")
+        str bare = bareJid(from)
+        if (bare.len() == 0) { return }
+        str pType = node.attr("type")
+        if (pType == "error") { return }
+        if (pType == "subscribe") {
+            listener.onSubscribeRequest(bare)
+            return
+        }
+        if (pType != "" && pType != "available" && pType != "unavailable") {
+            return
+        }
+        str show = "online"
+        if (pType == "unavailable") {
+            show = "offline"
+        } else {
+            str s = strTrim(node.childText("show"))
+            if (s.len() > 0) { show = s }
+        }
+        str status = strTrim(node.childText("status"))
+        listener.onPresence(bare, show, status)
+    }
+
+    func handleNode(XmlNode node) void {
+        str local = node.localName()
+        if (node.name == "stream:stream") {
+            return
+        }
+        if (node.name == "stream:end") {
+            disconnect()
+            return
+        }
+        if (local == "features") {
+            handleFeatures(node)
+        } else if (local == "proceed") {
+            handleTlsProceed()
+        } else if (local == "success") {
+            authenticated = true
+            setState("Binding", "Authenticated")
+            openStream()
+        } else if (local == "failure") {
+            handleFailure(node)
+        } else if (local == "error") {
+            handleStreamError(node)
+        } else if (local == "iq") {
+            handleIq(node)
+        } else if (local == "message") {
+            handleMessage(node)
+        } else if (local == "presence") {
+            handlePresence(node)
+        }
+    }
+
+    func handleChunk(str chunk) void {
+        if (!active) { return }
+        listener.onLog("<<<", chunk)
+        array[XmlNode] nodes = parser.feed(chunk)
+        int i = 0
+        while (i < nodes.len() && active) {
+            handleNode(nodes[i])
+            i += 1
+        }
+    }
+
+    func connect(XmppConfig cfg) void {
+        if (active) { disconnect() }
+
+        str lp = jidLocal(cfg.jid)
+        str dm = jidDomain(cfg.jid)
+        if (lp.len() == 0 || dm.len() == 0) {
+            listener.onError("Invalid JID — expected user@domain")
+            return
+        }
+        if (cfg.password.len() == 0) {
+            listener.onError("Password is required")
+            return
+        }
+
+        localPart = lp
+        domain = dm
+        password = cfg.password
+        resource = if strTrim(cfg.resource).len() > 0 then strTrim(cfg.resource) else "velo"
+        fullJid = bareJid(cfg.jid)
+
+        str targetHost = if strTrim(cfg.host).len() > 0 then strTrim(cfg.host) else dm
+        int targetPort = cfg.port
+        if (targetPort <= 0) {
+            targetPort = if cfg.directTls then 5223 else 5222
+        }
+
+        tlsActive = cfg.directTls
+        authenticated = false
+        bound = false
+        needsSession = false
+        parser.reset()
+
+        connGen += 1
+        int gen = connGen
+        Socket fresh = new Socket()
+        sock = fresh
+        sock.setTimeout(10000)
+
+        setState("Connecting", targetHost + ":" + targetPort.str())
+
+        sock.onData(func(str chunk) void {
+            if (gen != connGen) { return }
+            handleChunk(chunk)
+        })
+        sock.onError(func(str err) void {
+            if (gen != connGen) { return }
+            if (active) {
+                listener.onError("Socket error: " + err)
+            }
+        })
+        sock.onClose(func() void {
+            if (gen != connGen) { return }
+            bool wasActive = active
+            active = false
+            tlsActive = false
+            authenticated = false
+            bound = false
+            if (wasActive || state != "Disconnected") {
+                setState("Disconnected", "Connection closed")
+            }
+        })
+
+        try {
+            if (cfg.directTls) {
+                sock.connectTls(targetHost, targetPort)
+            } else {
+                sock.connect(targetHost, targetPort)
+            }
+            active = true
+            setState(if tlsActive then "Authenticating" else "Negotiating", domain)
+            openStream()
+        } catch (Error e) {
+            active = false
+            setState("Disconnected", "Connection failed")
+            listener.onError("Connect failed: " + e.message)
+        }
+    }
+}

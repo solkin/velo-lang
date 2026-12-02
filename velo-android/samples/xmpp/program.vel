@@ -1,0 +1,725 @@
+# Velo XMPP — Material3 Android shell over the pure-Velo XMPP engine.
+#
+# All protocol logic (`xmpp_xml`, `xmpp_client`) and conversation state (`xmpp_store`) are
+# UI-agnostic and can be imported directly from CLI tools or tests. This file only wires
+# `XmppListener` events onto Material3 screens and bundles the status lamps from `assets/status/`.
+
+import "xmpp_store"
+
+Ui ui = new Ui()
+Assets assets = new Assets()
+Colors colors = new Colors()
+Icons icons = new Icons()
+TextStyles styles = new TextStyles()
+
+# ---- Status lamp bitmaps (bundled in .bag under assets/status/) -----------------------------
+
+Bitmap lampAvailable = ui.bitmap(assets.readBytes("status/available.webp"))
+Bitmap lampChat = ui.bitmap(assets.readBytes("status/chat.webp"))
+Bitmap lampAway = ui.bitmap(assets.readBytes("status/away.webp"))
+Bitmap lampBusy = ui.bitmap(assets.readBytes("status/busy.webp"))
+Bitmap lampOffline = ui.bitmap(assets.readBytes("status/offline.webp"))
+
+func lampFor(str show) Bitmap {
+    if (show == "online") { return lampAvailable }
+    if (show == "chat") { return lampChat }
+    if (show == "away" || show == "xa") { return lampAway }
+    if (show == "dnd") { return lampBusy }
+    return lampOffline
+}
+
+XmppStore store = new XmppStore()
+
+# Active UI view: 0 = Login, 1 = Contacts, 2 = Chat, 3 = XML Log, 4 = Subscription Requests
+int activeView = 0
+int prevView = 0
+int chatReturnView = 1
+
+# Reusable per-contact & per-request widgets (created once per JID, updated in place without flicker).
+dict[str:Container] rowWraps = new dict[str:Container]{}
+dict[str:Image] rowLamps = new dict[str:Image]{}
+dict[str:Text] rowTitles = new dict[str:Text]{}
+dict[str:Text] rowSubs = new dict[str:Text]{}
+dict[str:Text] rowBadges = new dict[str:Text]{}
+dict[str:Surface] reqCards = new dict[str:Surface]{}
+
+# ---- Root scaffold (built once; switching views flips visibility without flicker) -----------
+
+Container root = ui.column().fillWidth().fillHeight().background(colors.background())
+
+# ---- View 0: Login --------------------------------------------------------------------------
+
+Container loginView = ui.column().fillWidth().fillHeight()
+
+AppBar loginBar = ui.appBar("XMPP Chat")
+loginView.add(loginBar)
+
+Container loginScroll = ui.scroll().fillWidth().weight(1)
+Container loginBody = ui.column().padding(16).gap(14).fillWidth()
+
+Surface heroCard = ui.surface().padding(16).corner(20).background(colors.primaryContainer()).fillWidth()
+heroCard.gap(6)
+Container heroHead = ui.row().gap(12).align("centerVertical").fillWidth()
+heroHead.add(ui.image(lampChat).width(36).height(36).scaleType("fit"))
+heroHead.add(ui.text("Pure-Velo XMPP").style(styles.titleLarge()).color(colors.onPrimaryContainer()))
+heroCard.add(heroHead)
+heroCard.add(ui.text("RFC 6120 client over TCP + STARTTLS / Direct TLS. Enter an account supporting SASL PLAIN.").style(styles.bodyMedium()).color(colors.onPrimaryContainer()))
+loginBody.add(heroCard)
+
+Surface formCard = ui.surface().padding(16).corner(16).elevation(1).background(colors.surfaceContainer()).fillWidth()
+formCard.gap(10)
+
+Field jidField = ui.field("JID (user@domain.com)").leading(icons.account()).keyboardType("email").fillWidth()
+Field passField = ui.field("Password").leading(icons.lock()).keyboardType("password").fillWidth()
+
+Container serverRow = ui.row().gap(10).fillWidth()
+Field hostField = ui.field("Server host (optional)").supporting("Defaults to JID domain").weight(2)
+Field portField = ui.field("Port").keyboardType("number").text("5222").weight(1)
+serverRow.add(hostField)
+serverRow.add(portField)
+
+Toggle directTlsToggle = ui.toggle("Direct TLS (port 5223)")
+
+formCard.add(jidField)
+formCard.add(passField)
+formCard.add(serverRow)
+formCard.add(directTlsToggle)
+loginBody.add(formCard)
+
+Progress loginProgress = ui.progress().indeterminate(true).fillWidth()
+loginProgress.visible(false)
+Text loginStatus = ui.text("Disconnected").style(styles.bodySmall()).color(colors.onSurfaceVariant())
+Button connectBtn = ui.button("Connect").icon(icons.send()).fillWidth()
+
+loginBody.add(loginProgress)
+loginBody.add(loginStatus)
+loginBody.add(connectBtn)
+
+loginScroll.add(loginBody)
+loginView.add(loginScroll)
+root.add(loginView)
+
+# ---- View 1: Contacts / Chats ---------------------------------------------------------------
+
+Container contactsView = ui.column().fillWidth().fillHeight()
+contactsView.visible(false)
+
+AppBar contactsBar = ui.appBar("Chats")
+contactsView.add(contactsBar)
+
+Container presenceBar = ui.row().paddingXY(16, 8).gap(10).align("centerVertical").fillWidth()
+Image myLamp = ui.image(lampAvailable).width(28).height(28).scaleType("fit")
+presenceBar.add(myLamp)
+Container presenceChips = ui.flowRow().gap(6).weight(1)
+Chip chipOnline = ui.chip("Online").checkable(true).checked(true)
+Chip chipChat = ui.chip("Chat").checkable(true)
+Chip chipAway = ui.chip("Away").checkable(true)
+Chip chipBusy = ui.chip("Busy").checkable(true)
+presenceChips.add(chipOnline)
+presenceChips.add(chipChat)
+presenceChips.add(chipAway)
+presenceChips.add(chipBusy)
+presenceBar.add(presenceChips)
+contactsView.add(presenceBar)
+contactsView.add(ui.divider())
+
+Container requestsBannerWrap = ui.column().paddingXY(12, 8).fillWidth()
+Surface requestsBanner = ui.surface().paddingXY(14, 10).corner(14).background(colors.secondaryContainer()).fillWidth()
+Container reqBannerRow = ui.row().gap(12).align("centerVertical").fillWidth()
+reqBannerRow.add(ui.icon(icons.notifications()).tint(colors.onSecondaryContainer()))
+Container reqBannerTexts = ui.column().gap(2).weight(1)
+reqBannerTexts.add(ui.text("Subscription requests").style(styles.titleSmall()).color(colors.onSecondaryContainer()))
+Text reqBannerSub = ui.text("Tap to review").style(styles.bodySmall()).color(colors.onSecondaryContainer())
+reqBannerTexts.add(reqBannerSub)
+Text reqBannerBadge = ui.text("0").style(styles.labelMedium()).bold().color(colors.onPrimary()).background(colors.primary()).corner(10).paddingXY(8, 2)
+reqBannerRow.add(reqBannerTexts)
+reqBannerRow.add(reqBannerBadge)
+reqBannerRow.add(ui.icon(icons.forward()).tint(colors.onSecondaryContainer()))
+requestsBanner.add(reqBannerRow)
+requestsBannerWrap.add(requestsBanner)
+requestsBannerWrap.visible(false)
+contactsView.add(requestsBannerWrap)
+
+Container contactsContent = ui.box().fillWidth().weight(1)
+
+Surface emptyContactsCard = ui.surface().padding(20).corner(16).background(colors.surfaceContainer()).fillWidth()
+emptyContactsCard.gap(4)
+emptyContactsCard.add(ui.text("No contacts yet").style(styles.titleMedium()).color(colors.onSurface()))
+emptyContactsCard.add(ui.text("Tap + to start a chat with any JID or add a contact.").style(styles.bodySmall()).color(colors.onSurfaceVariant()))
+Container emptyWrap = ui.column().padding(16).fillWidth()
+emptyWrap.add(emptyContactsCard)
+contactsContent.add(emptyWrap)
+
+Container contactsScroll = ui.scroll().fillWidth().fillHeight()
+Container contactsCol = ui.column().fillWidth()
+contactsScroll.add(contactsCol)
+contactsScroll.add(ui.spacer().height(88))
+contactsScroll.visible(false)
+contactsContent.add(contactsScroll)
+
+Container fabWrap = ui.column().padding(16).align("bottomEnd")
+Button newChatFab = ui.extendedFab("New chat", icons.add())
+fabWrap.add(newChatFab)
+contactsContent.add(fabWrap)
+
+contactsView.add(contactsContent)
+
+root.add(contactsView)
+
+# ---- View 2: Chat Thread --------------------------------------------------------------------
+
+Container chatView = ui.column().fillWidth().fillHeight()
+chatView.visible(false)
+
+AppBar chatBar = ui.appBar("Chat")
+chatView.add(chatBar)
+
+Container chatSubBar = ui.row().paddingXY(16, 8).gap(8).align("centerVertical").fillWidth().background(colors.surfaceContainer())
+Image chatLamp = ui.image(lampOffline).width(22).height(22).scaleType("fit")
+Text chatPresenceText = ui.text("offline").style(styles.bodySmall()).color(colors.onSurfaceVariant())
+chatSubBar.add(chatLamp)
+chatSubBar.add(chatPresenceText)
+chatView.add(chatSubBar)
+chatView.add(ui.divider())
+
+ListView messagesList = ui.list().fillWidth().weight(1)
+chatView.add(messagesList)
+
+Surface composer = ui.surface().paddingXY(12, 8).background(colors.surfaceContainer()).fillWidth()
+Container composerRow = ui.row().gap(8).align("centerVertical").fillWidth()
+Field msgField = ui.field("Message").weight(1)
+Button sendBtn = ui.button("Send").icon(icons.send()).iconOnly()
+composerRow.add(msgField)
+composerRow.add(sendBtn)
+composer.add(composerRow)
+chatView.add(composer)
+
+root.add(chatView)
+
+# ---- View 3: XML Stream Log -----------------------------------------------------------------
+
+Container logView = ui.column().fillWidth().fillHeight()
+logView.visible(false)
+
+AppBar logBar = ui.appBar("XML Stream Log")
+logView.add(logBar)
+
+ListView logList = ui.list().fillWidth().weight(1)
+logView.add(logList)
+root.add(logView)
+
+# ---- View 4: Subscription Requests ----------------------------------------------------------
+
+Container requestsView = ui.column().fillWidth().fillHeight()
+requestsView.visible(false)
+
+AppBar requestsBar = ui.appBar("Subscription requests")
+requestsView.add(requestsBar)
+
+Surface emptyReqCard = ui.surface().padding(20).corner(16).background(colors.surfaceContainer()).fillWidth()
+emptyReqCard.gap(4)
+emptyReqCard.add(ui.text("No pending requests").style(styles.titleMedium()).color(colors.onSurface()))
+emptyReqCard.add(ui.text("Incoming contact requests will appear here.").style(styles.bodySmall()).color(colors.onSurfaceVariant()))
+Container emptyReqWrap = ui.column().padding(16).fillWidth()
+emptyReqWrap.add(emptyReqCard)
+requestsView.add(emptyReqWrap)
+
+Container requestsScroll = ui.scroll().fillWidth().weight(1)
+Container requestsCol = ui.column().paddingXY(12, 8).gap(10).fillWidth()
+requestsScroll.add(requestsCol)
+requestsScroll.visible(false)
+requestsView.add(requestsScroll)
+
+root.add(requestsView)
+
+# ---- UI refresh helpers ---------------------------------------------------------------------
+
+func showView(int viewId) void {
+    activeView = viewId
+    loginView.visible(viewId == 0)
+    contactsView.visible(viewId == 1)
+    chatView.visible(viewId == 2)
+    logView.visible(viewId == 3)
+    requestsView.visible(viewId == 4)
+}
+
+func openXmlLog() void {
+    if (activeView == 3) { return }
+    prevView = activeView
+    logList.items(store.logRows())
+    showView(3)
+}
+
+logBar.onNav(func() void {
+    showView(prevView)
+})
+
+func showStatusText(str jid) str {
+    str sh = if store.shows.key(jid) then store.shows[jid] else "offline"
+    str st = if store.statuses.key(jid) then store.statuses[jid] else ""
+    if (st.len() > 0) { return sh + " — " + st }
+    return sh
+}
+
+func refreshChat() void {
+    if (store.activePeer.len() == 0) { return }
+    str peer = store.activePeer
+    str sh = if store.shows.key(peer) then store.shows[peer] else "offline"
+    chatBar.text(store.displayName(peer))
+    chatLamp.bitmap(lampFor(sh))
+    chatPresenceText.text(showStatusText(peer))
+    messagesList.items(store.chatRows(peer))
+}
+
+func hideAllContactRows() void {
+    array[str] keys = rowWraps.keys()
+    int i = 0
+    while (i < keys.len()) {
+        rowWraps[keys[i]].visible(false)
+        i += 1
+    }
+}
+
+func hideAllRequestRows() void {
+    array[str] keys = reqCards.keys()
+    int i = 0
+    while (i < keys.len()) {
+        reqCards[keys[i]].visible(false)
+        i += 1
+    }
+}
+
+# Forward-declared action slots wired once `client` exists.
+func[(str) void] onContactTapped = func(str jid) void { }
+func[(str) void] onApproveRequest = func(str jid) void { }
+func[(str) void] onDeclineRequest = func(str jid) void { }
+func[(str) void] onChatRequest = func(str jid) void { }
+
+func ensureContactRow(str jid) void {
+    if (rowWraps.key(jid)) { return }
+    Container item = ui.column().fillWidth()
+    Container row = ui.row().paddingXY(16, 12).gap(14).align("centerVertical").fillWidth()
+
+    Image lamp = ui.image(lampOffline).width(30).height(30).scaleType("fit")
+    Container texts = ui.column().gap(2).weight(1)
+    Text title = ui.text(jid).style(styles.bodyLarge()).color(colors.onSurface()).maxLines(1)
+    Text sub = ui.text("offline").style(styles.bodyMedium()).color(colors.onSurfaceVariant()).maxLines(1)
+    texts.add(title)
+    texts.add(sub)
+
+    Text badge = ui.text("").style(styles.labelMedium()).bold().color(colors.onPrimary()).background(colors.primary()).corner(10).paddingXY(8, 2)
+    badge.visible(false)
+
+    row.add(lamp)
+    row.add(texts)
+    row.add(badge)
+    row.onClick(func() void {
+        onContactTapped(jid)
+    })
+
+    item.add(row)
+    item.add(ui.divider())
+
+    contactsCol.add(item)
+    rowWraps[jid] = item
+    rowLamps[jid] = lamp
+    rowTitles[jid] = title
+    rowSubs[jid] = sub
+    rowBadges[jid] = badge
+}
+
+func ensureRequestRow(str jid) void {
+    if (reqCards.key(jid)) { return }
+    Surface card = ui.surface().padding(14).corner(16).background(colors.surfaceContainer()).fillWidth()
+    card.gap(10)
+
+    Container head = ui.row().gap(10).align("centerVertical").fillWidth()
+    head.add(ui.icon(icons.person()).tint(colors.primary()))
+    Container texts = ui.column().gap(2).weight(1)
+    texts.add(ui.text(jid).style(styles.titleMedium()).color(colors.onSurface()).maxLines(1))
+    texts.add(ui.text("Wants to see your presence").style(styles.bodySmall()).color(colors.onSurfaceVariant()))
+    head.add(texts)
+    card.add(head)
+
+    Container actions = ui.row().gap(8).fillWidth()
+    Button btnApprove = ui.button("Approve").weight(1)
+    Button btnDecline = ui.outlinedButton("Decline").weight(1)
+    Button btnChat = ui.tonalButton("Chat")
+    actions.add(btnApprove)
+    actions.add(btnDecline)
+    actions.add(btnChat)
+    card.add(actions)
+
+    btnApprove.onClick(func() void { onApproveRequest(jid) })
+    btnDecline.onClick(func() void { onDeclineRequest(jid) })
+    btnChat.onClick(func() void { onChatRequest(jid) })
+
+    requestsCol.add(card)
+    reqCards[jid] = card
+}
+
+func updateContactRow(str jid) void {
+    str bare = bareJid(jid)
+    if (bare.len() == 0) { return }
+    ensureContactRow(bare)
+    str sh = if store.shows.key(bare) then store.shows[bare] else "offline"
+    int u = if store.unread.key(bare) then store.unread[bare] else 0
+    str preview = if store.lastPreview.key(bare) then store.lastPreview[bare] else ""
+    if (preview.len() == 0) { preview = showStatusText(bare) }
+
+    rowWraps[bare].visible(true)
+    rowLamps[bare].bitmap(lampFor(sh))
+    rowTitles[bare].text(store.displayName(bare))
+    rowSubs[bare].text(preview)
+    if (u > 0) {
+        rowBadges[bare].text(u.str())
+        rowBadges[bare].visible(true)
+    } else {
+        rowBadges[bare].visible(false)
+    }
+    emptyWrap.visible(false)
+    contactsScroll.visible(true)
+}
+
+func refreshContacts() void {
+    int count = store.contactCount()
+    emptyWrap.visible(count == 0)
+    contactsScroll.visible(count > 0)
+    if (count == 0) {
+        hideAllContactRows()
+        return
+    }
+    int i = 0
+    while (i < count) {
+        updateContactRow(store.contactAt(i))
+        i += 1
+    }
+}
+
+func updateRequestsHeader() void {
+    int count = store.pendingRequestCount()
+    requestsBannerWrap.visible(count > 0)
+    reqBannerBadge.text(count.str())
+    if (count == 1) {
+        reqBannerSub.text("1 pending request — tap to review")
+    } else {
+        reqBannerSub.text(count.str() + " pending requests — tap to review")
+    }
+    emptyReqWrap.visible(count == 0)
+    requestsScroll.visible(count > 0)
+}
+
+func showRequestRow(str jid) void {
+    str bare = bareJid(jid)
+    if (bare.len() == 0) { return }
+    ensureRequestRow(bare)
+    reqCards[bare].visible(true)
+    updateRequestsHeader()
+}
+
+func hideRequestRow(str jid) void {
+    str bare = bareJid(jid)
+    if (reqCards.key(bare)) {
+        reqCards[bare].visible(false)
+    }
+    updateRequestsHeader()
+}
+
+func refreshRequests() void {
+    updateRequestsHeader()
+    int count = store.pendingRequestCount()
+    if (count == 0) {
+        hideAllRequestRows()
+        return
+    }
+    int i = 0
+    while (i < count) {
+        str jid = store.pendingRequestAt(i)
+        ensureRequestRow(jid)
+        reqCards[jid].visible(true)
+        i += 1
+    }
+}
+
+func openChatFrom(str jid, int returnView) void {
+    chatReturnView = returnView
+    store.openChat(jid)
+    updateContactRow(jid)
+    refreshChat()
+    showView(2)
+}
+
+func openChatWith(str jid) void {
+    openChatFrom(jid, 1)
+}
+
+func setConnectingUi(bool busy, str statusMsg) void {
+    loginProgress.visible(busy)
+    connectBtn.enabled(!busy)
+    loginStatus.text(statusMsg)
+}
+
+# ---- XMPP Listener binding engine -> Material3 UI -------------------------------------------
+
+class AndroidXmppListener() : XmppListener {
+    func onState(str state, str detail) void {
+        if (state == "Online") {
+            setConnectingUi(false, "Online as " + detail)
+            contactsBar.text(bareJid(detail))
+            chipOnline.checked(true)
+            chipChat.checked(false)
+            chipAway.checked(false)
+            chipBusy.checked(false)
+            myLamp.bitmap(lampAvailable)
+            refreshContacts()
+            refreshRequests()
+            showView(1)
+            ui.snackbar("Connected as " + bareJid(detail))
+        } else if (state == "Disconnected") {
+            setConnectingUi(false, detail)
+            myLamp.bitmap(lampOffline)
+            store.closeChat()
+            if (activeView != 0) {
+                showView(0)
+                ui.snackbar(detail)
+            }
+        } else {
+            setConnectingUi(true, state + ": " + detail)
+        }
+    }
+
+    func onMessage(XmppMessage msg) void {
+        store.addMessage(msg)
+        updateContactRow(msg.peer)
+        if (activeView == 2 && store.activePeer == bareJid(msg.peer)) {
+            refreshChat()
+        } else if (!msg.outgoing) {
+            ui.snackbar(store.displayName(bareJid(msg.peer)) + ": " + msg.body)
+        }
+    }
+
+    func onRoster(array[XmppContact] contacts) void {
+        int i = 0
+        while (i < contacts.len()) {
+            XmppContact c = contacts[i]
+            if (c.subscription == "remove") {
+                str bare = bareJid(c.jid)
+                if (rowWraps.key(bare)) { rowWraps[bare].visible(false) }
+            }
+            i += 1
+        }
+        store.mergeRoster(contacts)
+        refreshContacts()
+    }
+
+    func onPresence(str jid, str show, str status) void {
+        store.updatePresence(jid, show, status)
+        updateContactRow(jid)
+        if (activeView == 2 && store.activePeer == bareJid(jid)) {
+            refreshChat()
+        }
+    }
+
+    func onSubscribeRequest(str jid) void {
+        store.addSubscriptionRequest(jid)
+        showRequestRow(jid)
+    }
+
+    func onLog(str direction, str xml) void {
+        store.appendLog(direction, xml)
+        if (activeView == 3) {
+            logList.items(store.logRows())
+        }
+    }
+
+    func onError(str message) void {
+        loginStatus.text("Error: " + message)
+        ui.snackbar(message)
+    }
+}
+
+XmppClient client = new XmppClient(new AndroidXmppListener())
+
+onContactTapped = func(str jid) void {
+    openChatWith(jid)
+}
+
+onApproveRequest = func(str jid) void {
+    client.approveSubscription(jid)
+    store.removeSubscriptionRequest(jid)
+    store.ensureContact(jid)
+    hideRequestRow(jid)
+    updateContactRow(jid)
+    ui.snackbar("Approved " + jid)
+}
+
+onDeclineRequest = func(str jid) void {
+    client.declineSubscription(jid)
+    store.removeSubscriptionRequest(jid)
+    hideRequestRow(jid)
+    ui.snackbar("Declined " + jid)
+}
+
+onChatRequest = func(str jid) void {
+    openChatFrom(jid, 4)
+}
+
+# ---- Event wiring ---------------------------------------------------------------------------
+
+jidField.onChange(func(str s) void { jidField.error("") })
+passField.onChange(func(str s) void { passField.error("") })
+portField.onChange(func(str s) void { portField.error("") })
+
+directTlsToggle.onToggle(func(bool on) void {
+    str cur = strTrim(portField.value())
+    if (on && (cur == "" || cur == "5222")) {
+        portField.text("5223")
+    } else if (!on && (cur == "" || cur == "5223")) {
+        portField.text("5222")
+    }
+})
+
+func startConnect() void {
+    str jid = strTrim(jidField.value())
+    str pass = passField.value()
+    str host = strTrim(hostField.value())
+    str portRaw = strTrim(portField.value())
+
+    bool valid = true
+    if (jidLocal(jid).len() == 0 || jidDomain(jid).len() == 0) {
+        jidField.error("Enter a valid JID (user@domain)")
+        valid = false
+    }
+    if (pass.len() == 0) {
+        passField.error("Password is required")
+        valid = false
+    }
+    int port = 0
+    if (portRaw.len() > 0) {
+        try {
+            port = portRaw.int()
+            if (port < 1 || port > 65535) {
+                portField.error("1..65535")
+                valid = false
+            }
+        } catch (Error e) {
+            portField.error("Invalid port")
+            valid = false
+        }
+    }
+    if (!valid) { return }
+
+    store.clear()
+    hideAllContactRows()
+    hideAllRequestRows()
+    refreshRequests()
+    XmppConfig cfg = new XmppConfig(jid, pass, host, port, directTlsToggle.isChecked(), "velo-android")
+    client.connect(cfg)
+}
+
+connectBtn.onClick(func() void { startConnect() })
+passField.onSubmit(func(str v) void { startConnect() })
+
+loginBar.action("XML Log", icons.list(), func() void { openXmlLog() })
+contactsBar.action("XML Log", icons.list(), func() void { openXmlLog() })
+contactsBar.action("Disconnect", icons.close(), func() void {
+    ui.confirm("Disconnect?", "Close the active XMPP session?",
+        "Disconnect", func() void { client.disconnect() },
+        "Stay", func() void { })
+})
+
+func selectPresence(str show, str status) void {
+    chipOnline.checked(show == "online")
+    chipChat.checked(show == "chat")
+    chipAway.checked(show == "away")
+    chipBusy.checked(show == "dnd")
+    myLamp.bitmap(lampFor(show))
+    client.setPresence(show, status)
+}
+
+chipOnline.onClick(func() void { selectPresence("online", "Velo XMPP") })
+chipChat.onClick(func() void { selectPresence("chat", "Ready to chat") })
+chipAway.onClick(func() void { selectPresence("away", "Away") })
+chipBusy.onClick(func() void { selectPresence("dnd", "Busy") })
+
+func showNewChatSheet() void {
+    Container sheet = ui.column().padding(20).gap(12).fillWidth()
+    sheet.add(ui.text("Start a conversation").style(styles.titleLarge()))
+    Field peerField = ui.field("Contact JID (friend@domain.com)").leading(icons.person()).keyboardType("email").fillWidth()
+    peerField.onChange(func(str s) void { peerField.error("") })
+    sheet.add(peerField)
+
+    Container actions = ui.row().gap(8).fillWidth()
+    Button btnChat = ui.button("Open chat").weight(1)
+    Button btnSub = ui.tonalButton("Add & chat").weight(1)
+    actions.add(btnChat)
+    actions.add(btnSub)
+    sheet.add(actions)
+
+    btnChat.onClick(func() void {
+        str target = strTrim(peerField.value())
+        if (jidLocal(target).len() == 0 || jidDomain(target).len() == 0) {
+            peerField.error("Enter user@domain")
+            return
+        }
+        ui.dismissSheet()
+        openChatWith(target)
+    })
+    btnSub.onClick(func() void {
+        str target = strTrim(peerField.value())
+        if (jidLocal(target).len() == 0 || jidDomain(target).len() == 0) {
+            peerField.error("Enter user@domain")
+            return
+        }
+        client.subscribeContact(target)
+        ui.dismissSheet()
+        openChatWith(target)
+    })
+    ui.sheet(sheet)
+}
+
+newChatFab.onClick(func() void { showNewChatSheet() })
+contactsBar.action("New chat", icons.add(), func() void { showNewChatSheet() })
+
+requestsBanner.onClick(func() void {
+    showView(4)
+})
+requestsBar.onNav(func() void {
+    showView(1)
+})
+requestsBar.action("XML Log", icons.list(), func() void { openXmlLog() })
+
+chatBar.onNav(func() void {
+    store.closeChat()
+    showView(chatReturnView)
+})
+chatBar.action("XML Log", icons.list(), func() void { openXmlLog() })
+
+func sendCurrentMessage() void {
+    str body = strTrim(msgField.value())
+    if (body.len() == 0 || store.activePeer.len() == 0) { return }
+    msgField.text("")
+    client.sendMessage(store.activePeer, body)
+}
+
+sendBtn.onClick(func() void { sendCurrentMessage() })
+msgField.onSubmit(func(str v) void { sendCurrentMessage() })
+
+ui.open(root)
+ui.onBack(func() void {
+    if (activeView == 3) {
+        showView(prevView)
+    } else if (activeView == 4) {
+        showView(1)
+    } else if (activeView == 2) {
+        store.closeChat()
+        showView(chatReturnView)
+    } else if (activeView == 1) {
+        ui.confirm("Disconnect?", "Close the XMPP session and return to login?",
+            "Disconnect", func() void { client.disconnect() },
+            "Stay", func() void { })
+    } else {
+        client.disconnect()
+        ui.close()
+    }
+})

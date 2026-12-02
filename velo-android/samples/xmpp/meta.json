@@ -1,0 +1,6 @@
+{
+  "id": "xmpp",
+  "name": "XMPP Chat",
+  "description": "Minimal RFC 6120 XMPP messenger written in pure Velo with STARTTLS/Direct TLS, roster, presence, and live chat.",
+  "interactive": true
+}

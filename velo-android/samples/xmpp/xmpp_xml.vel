@@ -1,0 +1,586 @@
+# Pure-Velo XMPP protocol primitives: string utilities, UTF-8 + Base64 encoding,
+# XML escaping/unescaping, and an incremental streaming XML stanza parser.
+#
+# Zero native dependencies — usable identically from Android UI, CLI, and tests.
+
+# ---- String helpers -------------------------------------------------------------------------
+
+func strIndexOfFrom(str haystack, str needle, int from) int {
+    let nLen = needle.len()
+    let hLen = haystack.len()
+    if (nLen == 0) { return from }
+    if (from < 0 || from + nLen > hLen) { return -1 }
+    int i = from
+    let limit = hLen - nLen
+    while (i <= limit) {
+        if (haystack[i] == needle[0]) {
+            if (haystack.sub(i, i + nLen) == needle) {
+                return i
+            }
+        }
+        i += 1
+    }
+    return -1
+}
+
+func strIndexOf(str haystack, str needle) int {
+    return strIndexOfFrom(haystack, needle, 0)
+}
+
+func strStartsWith(str s, str prefix) bool {
+    if (prefix.len() > s.len()) { return false }
+    return s.sub(0, prefix.len()) == prefix
+}
+
+func strTrim(str s) str {
+    int a = 0
+    int b = s.len()
+    while (a < b) {
+        let c = s[a]
+        if (c == 32 || c == 9 || c == 10 || c == 13) {
+            a += 1
+        } else {
+            break
+        }
+    }
+    while (b > a) {
+        let c = s[b - 1]
+        if (c == 32 || c == 9 || c == 10 || c == 13) {
+            b -= 1
+        } else {
+            break
+        }
+    }
+    return s.sub(a, b)
+}
+
+func isXmlSpace(int c) bool {
+    return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+# ---- UTF-8 + Base64 (for SASL PLAIN \0user\0password) ---------------------------------------
+
+func strToUtf8Bytes(str text) array[byte] {
+    int n = text.len()
+    # Worst-case UTF-8 expansion is 3 bytes per UTF-16 code unit.
+    array[byte] tmp = new array[byte](n * 3)
+    int out = 0
+    int i = 0
+    while (i < n) {
+        int cp = text[i]
+        # Combine UTF-16 surrogate pair when present.
+        if (cp >= 55296 && cp <= 56319 && i + 1 < n) {
+            int low = text[i + 1]
+            if (low >= 56320 && low <= 57343) {
+                cp = 65536 + ((cp - 55296).shl(10)) + (low - 56320)
+                i += 1
+            }
+        }
+        if (cp < 128) {
+            tmp[out] = cp.byte()
+            out += 1
+        } else if (cp < 2048) {
+            tmp[out] = (192 | cp.shr(6)).byte()
+            tmp[out + 1] = (128 | (cp & 63)).byte()
+            out += 2
+        } else if (cp < 65536) {
+            tmp[out] = (224 | cp.shr(12)).byte()
+            tmp[out + 1] = (128 | (cp.shr(6) & 63)).byte()
+            tmp[out + 2] = (128 | (cp & 63)).byte()
+            out += 3
+        } else {
+            tmp[out] = (240 | cp.shr(18)).byte()
+            tmp[out + 1] = (128 | (cp.shr(12) & 63)).byte()
+            tmp[out + 2] = (128 | (cp.shr(6) & 63)).byte()
+            tmp[out + 3] = (128 | (cp & 63)).byte()
+            out += 4
+        }
+        i += 1
+    }
+    return tmp.sub(0, out)
+}
+
+func base64EncodeBytes(array[byte] raw) str {
+    let table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    int n = raw.len()
+    str out = ""
+    int i = 0
+    while (i < n) {
+        int b0 = raw[i].int() & 255
+        int b1 = 0
+        int b2 = 0
+        int pad = 0
+        if (i + 1 < n) {
+            b1 = raw[i + 1].int() & 255
+        } else {
+            pad = 2
+        }
+        if (i + 2 < n) {
+            b2 = raw[i + 2].int() & 255
+        } else if (pad == 0) {
+            pad = 1
+        }
+        int triple = (b0.shl(16)) | (b1.shl(8)) | b2
+        int c0 = triple.shr(18) & 63
+        int c1 = triple.shr(12) & 63
+        int c2 = triple.shr(6) & 63
+        int c3 = triple & 63
+        out = out + table[c0].char() + table[c1].char()
+        if (pad >= 2) {
+            out = out + "=="
+        } else if (pad == 1) {
+            out = out + table[c2].char() + "="
+        } else {
+            out = out + table[c2].char() + table[c3].char()
+        }
+        i += 3
+    }
+    return out
+}
+
+func saslPlainBase64(str user, str password) str {
+    array[byte] u = strToUtf8Bytes(user)
+    array[byte] p = strToUtf8Bytes(password)
+    array[byte] buf = new array[byte](2 + u.len() + p.len())
+    buf[0] = 0.byte()
+    int i = 0
+    while (i < u.len()) {
+        buf[1 + i] = u[i]
+        i += 1
+    }
+    buf[1 + u.len()] = 0.byte()
+    int j = 0
+    while (j < p.len()) {
+        buf[2 + u.len() + j] = p[j]
+        j += 1
+    }
+    return base64EncodeBytes(buf)
+}
+
+# ---- XML escaping & unescaping --------------------------------------------------------------
+
+func xmlEscape(str text) str {
+    str out = ""
+    int segStart = 0
+    int i = 0
+    int n = text.len()
+    while (i < n) {
+        int c = text[i]
+        str rep = ""
+        if (c == 38) { rep = "&amp;" }
+        else if (c == 60) { rep = "&lt;" }
+        else if (c == 62) { rep = "&gt;" }
+        else if (c == 34) { rep = "&quot;" }
+        else if (c == 39) { rep = "&apos;" }
+        if (rep.len() > 0) {
+            if (i > segStart) { out = out + text.sub(segStart, i) }
+            out = out + rep
+            segStart = i + 1
+        }
+        i += 1
+    }
+    if (segStart == 0) { return text }
+    if (segStart < n) { out = out + text.sub(segStart, n) }
+    return out
+}
+
+func parseHexDigit(int c) int {
+    if (c >= 48 && c <= 57) { return c - 48 }
+    if (c >= 65 && c <= 70) { return 10 + (c - 65) }
+    if (c >= 97 && c <= 102) { return 10 + (c - 97) }
+    return -1
+}
+
+func decodeNumericEntity(str body) str {
+    if (body.len() == 0) { return "" }
+    int cp = 0
+    if (body[0] == 120 || body[0] == 88) {
+        int i = 1
+        if (i >= body.len()) { return "" }
+        while (i < body.len()) {
+            int d = parseHexDigit(body[i])
+            if (d < 0) { return "" }
+            cp = cp * 16 + d
+            i += 1
+        }
+    } else {
+        int i = 0
+        while (i < body.len()) {
+            int d = body[i] - 48
+            if (d < 0 || d > 9) { return "" }
+            cp = cp * 10 + d
+            i += 1
+        }
+    }
+    if (cp <= 0 || cp > 1114111) { return "" }
+    if (cp <= 65535) { return cp.char() }
+    int u = cp - 65536
+    int hi = 55296 + u.shr(10)
+    int lo = 56320 + (u & 1023)
+    return hi.char() + lo.char()
+}
+
+func xmlUnescape(str text) str {
+    if (strIndexOf(text, "&") < 0) { return text }
+    str out = ""
+    int segStart = 0
+    int i = 0
+    int n = text.len()
+    while (i < n) {
+        if (text[i] == 38) {
+            int semi = strIndexOfFrom(text, ";", i + 1)
+            if (semi > i + 1 && semi - i <= 12) {
+                str ent = text.sub(i + 1, semi)
+                str dec = ""
+                if (ent == "amp") { dec = "&" }
+                else if (ent == "lt") { dec = "<" }
+                else if (ent == "gt") { dec = ">" }
+                else if (ent == "quot") { dec = "\"" }
+                else if (ent == "apos") { dec = "'" }
+                else if (ent[0] == 35) { dec = decodeNumericEntity(ent.sub(1, ent.len())) }
+                if (dec.len() > 0) {
+                    if (i > segStart) { out = out + text.sub(segStart, i) }
+                    out = out + dec
+                    segStart = semi + 1
+                    i = semi + 1
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    if (segStart < n) { out = out + text.sub(segStart, n) }
+    return out
+}
+
+# ---- XML AST & parser -----------------------------------------------------------------------
+
+class XmlNode(str name, dict[str:str] attrs, str text, array[XmlNode] children) {
+    func localName() str {
+        int colon = strIndexOf(name, ":")
+        if (colon < 0) { return name }
+        return name.sub(colon + 1, name.len())
+    }
+
+    func attr(str key) str {
+        if (attrs.key(key)) { return attrs[key] }
+        return ""
+    }
+
+    func hasAttr(str key) bool {
+        return attrs.key(key)
+    }
+
+    func child(str local) ptr[XmlNode] {
+        int i = 0
+        while (i < children.len()) {
+            XmlNode ch = children[i]
+            if (ch.localName() == local || ch.name == local) {
+                return new ptr[XmlNode](ch)
+            }
+            i += 1
+        }
+        return new ptr[XmlNode]
+    }
+
+    func hasChild(str local) bool {
+        ptr[XmlNode] p = child(local)
+        return p != null
+    }
+
+    func childText(str local) str {
+        ptr[XmlNode] p = child(local)
+        if (p == null) { return "" }
+        XmlNode ch = *p
+        return ch.text
+    }
+
+    func childrenNamed(str local) array[XmlNode] {
+        array[XmlNode] out = new array[XmlNode]{}
+        int i = 0
+        while (i < children.len()) {
+            XmlNode ch = children[i]
+            if (ch.localName() == local || ch.name == local) {
+                out = out.con(new array[XmlNode]{ch})
+            }
+            i += 1
+        }
+        return out
+    }
+}
+
+# Parse attributes from the inside of an opening tag (after the tag name).
+func parseXmlAttrs(str raw) dict[str:str] {
+    dict[str:str] attrs = new dict[str:str]{}
+    int n = raw.len()
+    int i = 0
+    while (i < n) {
+        while (i < n && isXmlSpace(raw[i])) { i += 1 }
+        if (i >= n) { break }
+        int kStart = i
+        while (i < n && !isXmlSpace(raw[i]) && raw[i] != 61 && raw[i] != 47) { i += 1 }
+        str key = raw.sub(kStart, i)
+        while (i < n && isXmlSpace(raw[i])) { i += 1 }
+        if (i >= n || raw[i] != 61) {
+            i += 1
+            continue
+        }
+        i += 1
+        while (i < n && isXmlSpace(raw[i])) { i += 1 }
+        if (i >= n) { break }
+        int quote = raw[i]
+        if (quote == 34 || quote == 39) {
+            i += 1
+            int vStart = i
+            while (i < n && raw[i] != quote) { i += 1 }
+            str val = xmlUnescape(raw.sub(vStart, i))
+            if (key.len() > 0) { attrs[key] = val }
+            if (i < n) { i += 1 }
+        } else {
+            int vStart = i
+            while (i < n && !isXmlSpace(raw[i])) { i += 1 }
+            if (key.len() > 0) { attrs[key] = xmlUnescape(raw.sub(vStart, i)) }
+        }
+    }
+    return attrs
+}
+
+# Find the closing `>` of a tag starting at `start` (`<`), respecting quoted attribute values.
+func findTagClose(str src, int start) int {
+    int n = src.len()
+    int i = start + 1
+    int quote = 0
+    while (i < n) {
+        int c = src[i]
+        if (quote != 0) {
+            if (c == quote) { quote = 0 }
+        } else {
+            if (c == 34 || c == 39) { quote = c }
+            else if (c == 62) { return i }
+        }
+        i += 1
+    }
+    return -1
+}
+
+# Parse a complete XML element starting at `pos` (`<...>`), returning `(node, nextPos)`.
+func parseXmlElement(str src, int start) tuple[XmlNode, int] {
+    int n = src.len()
+    int closeIdx = findTagClose(src, start)
+    if (closeIdx < 0) {
+        return new tuple(new XmlNode("", new dict[str:str]{}, "", new array[XmlNode]{}), n)
+    }
+    bool selfClosing = closeIdx > start + 1 && src[closeIdx - 1] == 47
+    int headerEnd = if selfClosing then closeIdx - 1 else closeIdx
+    str header = strTrim(src.sub(start + 1, headerEnd))
+    int nameEnd = 0
+    while (nameEnd < header.len() && !isXmlSpace(header[nameEnd])) { nameEnd += 1 }
+    str tagName = header.sub(0, nameEnd)
+    str attrRaw = if nameEnd < header.len() then header.sub(nameEnd, header.len()) else ""
+    dict[str:str] attrs = parseXmlAttrs(attrRaw)
+
+    if (selfClosing) {
+        return new tuple(new XmlNode(tagName, attrs, "", new array[XmlNode]{}), closeIdx + 1)
+    }
+
+    array[XmlNode] children = new array[XmlNode]{}
+    str text = ""
+    int i = closeIdx + 1
+    while (i < n) {
+        int lt = strIndexOfFrom(src, "<", i)
+        if (lt < 0) {
+            text = text + xmlUnescape(src.sub(i, n))
+            return new tuple(new XmlNode(tagName, attrs, text, children), n)
+        }
+        if (lt > i) {
+            text = text + xmlUnescape(src.sub(i, lt))
+        }
+        # Closing tag </...>
+        if (lt + 1 < n && src[lt + 1] == 47) {
+            int endClose = findTagClose(src, lt)
+            if (endClose < 0) {
+                return new tuple(new XmlNode(tagName, attrs, text, children), n)
+            }
+            return new tuple(new XmlNode(tagName, attrs, text, children), endClose + 1)
+        }
+        # Comment <!-- ... -->
+        if (lt + 3 < n && src.sub(lt, lt + 4) == "<!--") {
+            int endCom = strIndexOfFrom(src, "-->", lt + 4)
+            if (endCom < 0) { return new tuple(new XmlNode(tagName, attrs, text, children), n) }
+            i = endCom + 3
+            continue
+        }
+        # CDATA <![CDATA[ ... ]]>
+        if (lt + 8 < n && src.sub(lt, lt + 9) == "<![CDATA[") {
+            int endCd = strIndexOfFrom(src, "]]>", lt + 9)
+            if (endCd < 0) { return new tuple(new XmlNode(tagName, attrs, text, children), n) }
+            text = text + src.sub(lt + 9, endCd)
+            i = endCd + 3
+            continue
+        }
+        # Processing instruction <?...?>
+        if (lt + 1 < n && src[lt + 1] == 63) {
+            int endPi = strIndexOfFrom(src, "?>", lt + 2)
+            if (endPi < 0) { return new tuple(new XmlNode(tagName, attrs, text, children), n) }
+            i = endPi + 2
+            continue
+        }
+        # Child element
+        tuple[XmlNode, int] parsed = parseXmlElement(src, lt)
+        children = children.con(new array[XmlNode]{parsed.1})
+        if (parsed.2 <= lt) {
+            i = lt + 1
+        } else {
+            i = parsed.2
+        }
+    }
+    return new tuple(new XmlNode(tagName, attrs, text, children), n)
+}
+
+# Incremental XMPP XML stream splitter.
+#
+# Feed arbitrary TCP chunks via `feed(chunk)` and get back complete top-level XML elements.
+# `<stream:stream ...>` emits immediately as a node named `stream:stream` (without waiting for
+# the closing `</stream:stream>`), and `</stream:stream>` emits a synthetic `stream:end` node.
+class XmlStreamParser() {
+    str buf = ""
+
+    func reset() void {
+        buf = ""
+    }
+
+    func feed(str chunk) array[XmlNode] {
+        buf = buf + chunk
+        array[XmlNode] out = new array[XmlNode]{}
+
+        while (true) {
+            # Skip leading whitespace.
+            int start = 0
+            while (start < buf.len() && isXmlSpace(buf[start])) { start += 1 }
+            if (start > 0) { buf = buf.sub(start, buf.len()) }
+            if (buf.len() == 0) { break }
+
+            # Drop stray text outside tags until next `<`.
+            if (buf[0] != 60) {
+                int lt = strIndexOf(buf, "<")
+                if (lt < 0) {
+                    buf = ""
+                    break
+                }
+                buf = buf.sub(lt, buf.len())
+            }
+
+            if (buf.len() < 2) { break }
+
+            # XML declaration or processing instruction: <?...?>
+            if (buf[1] == 63) {
+                int endPi = strIndexOf(buf, "?>")
+                if (endPi < 0) { break }
+                buf = buf.sub(endPi + 2, buf.len())
+                continue
+            }
+
+            # XML comment: <!-- ... -->
+            if (buf.len() >= 4 && buf.sub(0, 4) == "<!--") {
+                int endCom = strIndexOf(buf, "-->")
+                if (endCom < 0) { break }
+                buf = buf.sub(endCom + 3, buf.len())
+                continue
+            }
+
+            # Stream close: </stream:stream>
+            if (buf[1] == 47) {
+                int endTag = findTagClose(buf, 0)
+                if (endTag < 0) { break }
+                str closeName = strTrim(buf.sub(2, endTag))
+                buf = buf.sub(endTag + 1, buf.len())
+                if (closeName == "stream:stream" || closeName == "stream") {
+                    out = out.con(new array[XmlNode]{new XmlNode("stream:end", new dict[str:str]{}, "", new array[XmlNode]{})})
+                }
+                continue
+            }
+
+            int openClose = findTagClose(buf, 0)
+            if (openClose < 0) { break }
+
+            bool selfClosing = openClose > 1 && buf[openClose - 1] == 47
+            int headerEnd = if selfClosing then openClose - 1 else openClose
+            str header = strTrim(buf.sub(1, headerEnd))
+            int nameEnd = 0
+            while (nameEnd < header.len() && !isXmlSpace(header[nameEnd])) { nameEnd += 1 }
+            str rootName = header.sub(0, nameEnd)
+
+            # Stream open `<stream:stream ...>` never closes until disconnect — emit immediately.
+            if (rootName == "stream:stream" || rootName == "stream") {
+                str attrRaw = if nameEnd < header.len() then header.sub(nameEnd, header.len()) else ""
+                dict[str:str] attrs = parseXmlAttrs(attrRaw)
+                out = out.con(new array[XmlNode]{new XmlNode("stream:stream", attrs, "", new array[XmlNode]{})})
+                buf = buf.sub(openClose + 1, buf.len())
+                continue
+            }
+
+            # Self-closing top-level element (e.g. `<proceed/>`, `<success/>`).
+            if (selfClosing) {
+                str rawElem = buf.sub(0, openClose + 1)
+                tuple[XmlNode, int] parsed = parseXmlElement(rawElem, 0)
+                out = out.con(new array[XmlNode]{parsed.1})
+                buf = buf.sub(openClose + 1, buf.len())
+                continue
+            }
+
+            # Scan forward tracking tag nesting depth until the matching closing tag completes.
+            int depth = 1
+            int scan = openClose + 1
+            int elemEnd = -1
+            int n = buf.len()
+            while (scan < n) {
+                int lt = strIndexOfFrom(buf, "<", scan)
+                if (lt < 0) { break }
+                if (lt + 1 >= n) { break }
+                if (buf[lt + 1] == 33) {
+                    if (lt + 3 < n && buf.sub(lt, lt + 4) == "<!--") {
+                        int cEnd = strIndexOfFrom(buf, "-->", lt + 4)
+                        if (cEnd < 0) { break }
+                        scan = cEnd + 3
+                        continue
+                    }
+                    if (lt + 8 < n && buf.sub(lt, lt + 9) == "<![CDATA[") {
+                        int cdEnd = strIndexOfFrom(buf, "]]>", lt + 9)
+                        if (cdEnd < 0) { break }
+                        scan = cdEnd + 3
+                        continue
+                    }
+                }
+                if (buf[lt + 1] == 63) {
+                    int piEnd = strIndexOfFrom(buf, "?>", lt + 2)
+                    if (piEnd < 0) { break }
+                    scan = piEnd + 2
+                    continue
+                }
+                int gt = findTagClose(buf, lt)
+                if (gt < 0) { break }
+                if (buf[lt + 1] == 47) {
+                    depth -= 1
+                    if (depth == 0) {
+                        elemEnd = gt + 1
+                        break
+                    }
+                } else if (gt > lt + 1 && buf[gt - 1] == 47) {
+                    # Self-closing child — depth unchanged.
+                } else {
+                    depth += 1
+                }
+                scan = gt + 1
+            }
+
+            if (elemEnd < 0) { break }
+
+            str complete = buf.sub(0, elemEnd)
+            tuple[XmlNode, int] parsed = parseXmlElement(complete, 0)
+            out = out.con(new array[XmlNode]{parsed.1})
+            buf = buf.sub(elemEnd, buf.len())
+        }
+
+        return out
+    }
+}
