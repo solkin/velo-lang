@@ -2,6 +2,7 @@ package core
 
 import java.lang.invoke.MethodHandle
 import java.lang.invoke.MethodHandles
+import java.lang.invoke.MethodType
 import java.lang.reflect.Modifier
 import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type as JType
@@ -90,23 +91,41 @@ class NativeClassDescriptor(
 
     companion object {
 
-        fun introspect(veloName: String, jvmClass: Class<*>, registry: NativeRegistry): NativeClassDescriptor {
+        fun introspect(
+            veloName: String,
+            jvmClass: Class<*>,
+            registry: NativeRegistry,
+            factory: (() -> Any)? = null,
+        ): NativeClassDescriptor {
             val problems = mutableListOf<String>()
             val lookup = MethodHandles.lookup()
 
-            val ctors = jvmClass.constructors
-            if (ctors.size != 1) {
-                problems += "Native class '$veloName' (${jvmClass.name}) must have exactly one public " +
-                    "constructor, found ${ctors.size}"
+            val ctorParams: List<VmType>
+            val ctorJvmParams: List<Class<*>>
+            val ctorHandle: MethodHandle?
+            if (factory != null) {
+                ctorParams = emptyList()
+                ctorJvmParams = emptyList()
+                ctorHandle = lookup
+                    .findVirtual(Function0::class.java, "invoke", MethodType.methodType(Any::class.java))
+                    .bindTo(factory)
+            } else {
+                val ctors = jvmClass.constructors.filter { !it.isSynthetic }
+                if (ctors.size != 1) {
+                    problems += "Native class '$veloName' (${jvmClass.name}) must have exactly one public " +
+                        "constructor, found ${ctors.size}"
+                }
+                val ctor = ctors.firstOrNull()
+                ctorParams = ctor?.parameterTypes?.mapIndexed { i, p ->
+                    mapJvmType(p, ctor.genericParameterTypes.getOrNull(i), registry)
+                        ?: VmType.Any.also {
+                            problems += "Native class '$veloName' constructor parameter #${i + 1} " +
+                                "has unmappable type ${p.name}"
+                        }
+                } ?: emptyList()
+                ctorJvmParams = ctor?.parameterTypes?.toList() ?: emptyList()
+                ctorHandle = ctor?.let { lookup.unreflectConstructor(it) }
             }
-            val ctor = ctors.firstOrNull()
-            val ctorParams = ctor?.parameterTypes?.mapIndexed { i, p ->
-                mapJvmType(p, ctor.genericParameterTypes.getOrNull(i), registry)
-                    ?: VmType.Any.also {
-                        problems += "Native class '$veloName' constructor parameter #${i + 1} " +
-                            "has unmappable type ${p.name}"
-                    }
-            } ?: emptyList()
 
             val methods = LinkedHashMap<String, NativeMethodDescriptor>()
             // Collect public methods declared on the class AND its non-framework
@@ -169,8 +188,8 @@ class NativeClassDescriptor(
                 veloName = veloName,
                 jvmClass = jvmClass,
                 ctorParams = ctorParams,
-                ctorJvmParams = ctor!!.parameterTypes.toList(),
-                ctorHandle = lookup.unreflectConstructor(ctor),
+                ctorJvmParams = ctorJvmParams,
+                ctorHandle = ctorHandle!!,
                 methods = methods,
             )
         }

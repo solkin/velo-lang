@@ -1,7 +1,6 @@
 package org.velo.android.engine
 
 import compiler.VeloCompiler
-import core.AssetBinding
 import core.BagReader
 import core.BagWriter
 import core.Bytecode
@@ -9,11 +8,18 @@ import core.NativeRegistry
 import core.VeloAssets
 import core.VeloBundle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import vm3.VeloRuntime
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.DataOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * End-to-end host test: compiles a `.vel` program that exercises Terminal + Time +
@@ -117,22 +123,204 @@ class EndToEndNativesTest {
             BagReader.open(bagBytes).use { bag ->
                 val loaded = VeloBundle.readMainProgram(bag)
                 val store = VeloBundle.assetStore(bag)
+                val runRegistry = registry()
+                    .register("Assets", VeloAssets::class) { VeloAssets.create(store) }
                 val binding = TerminalBinding(onOutput = { output.append(it) }, stdin = HostStdin())
                 AndroidTerminal.current.set(binding)
-                AssetBinding.set(store)
                 try {
-                    VeloRuntime(registry)
-                        .actorPlacement { AndroidActorDispatcherFactory(parallelism = 1, assetStore = store) }
+                    VeloRuntime(runRegistry)
+                        .actorPlacement { AndroidActorDispatcherFactory(parallelism = 1) }
                         .run(loaded)
                 } finally {
                     AndroidTerminal.current.remove()
-                    AssetBinding.remove()
                 }
             }
 
             assertEquals("true|hi-bag|2|307", output.toString())
         } finally {
             velFile.delete()
+        }
+    }
+
+    @Test
+    fun programSourceStaysOpenUntilActiveRunReleases() {
+        val closes = AtomicInteger(0)
+        val source = ProgramSource(
+            bytecode = ByteArray(0),
+            backing = Closeable { closes.incrementAndGet() },
+        )
+
+        assertTrue(source.retain())
+        // Owner closes (e.g. Activity.onDestroy) while background run still holds a ref.
+        source.close()
+        source.close() // idempotent
+        assertEquals(0, closes.get())
+
+        // Background run finishes and releases -> backing closes exactly once.
+        source.release()
+        assertEquals(1, closes.get())
+        assertFalse(source.retain())
+    }
+
+    @Test
+    fun archiveStaysOpenForInFlightActorReadAfterSessionStopAndOwnerClose() {
+        val actorSource = """
+            Terminal term = new Terminal();
+            Time time = new Time();
+            Assets assets = new Assets();
+
+            actor class Reader() {
+                Time t = new Time();
+                func slowRead() str {
+                    Assets a = new Assets();
+                    t.sleep(150);
+                    return a.readText("data.txt");
+                };
+            };
+
+            actor[Reader] r = new Reader();
+            future[str] f = async r.slowRead();
+            term.print("READY");
+            str got = await f;
+            term.print(got);
+        """.trimIndent()
+
+        val velFile = File.createTempFile("velo-actor-close", ".vel").apply { writeText(actorSource) }
+        try {
+            val compiled = VeloCompiler(registry()).compile(velFile.absolutePath)
+                ?: error("compilation failed")
+            val vbcBytes = ByteArrayOutputStream().also { baos ->
+                DataOutputStream(baos).use { Bytecode.write(compiled, it) }
+            }.toByteArray()
+
+            val bagFile = File.createTempFile("velo-actor-close", ".bag")
+            try {
+                BagWriter.write(
+                    mapOf(
+                        VeloBundle.ENTRY_MAIN to vbcBytes,
+                        "assets/data.txt" to "actor-ok".toByteArray(),
+                    ),
+                    bagFile,
+                )
+
+                val bagClosed = CountDownLatch(1)
+                val actorReadDone = CountDownLatch(1)
+                val actorReadResult = AtomicReference<String?>()
+                val actorReadError = AtomicReference<Throwable?>()
+                val bag = BagReader.open(bagFile)
+                val innerStore = VeloBundle.assetStore(bag)
+                val observingStore = object : core.AssetStore by innerStore {
+                    override fun readText(path: String): String = try {
+                        innerStore.readText(path).also { actorReadResult.set(it) }
+                    } catch (t: Throwable) {
+                        actorReadError.set(t)
+                        throw t
+                    } finally {
+                        actorReadDone.countDown()
+                    }
+                }
+                val trackedClose = Closeable {
+                    bag.close()
+                    bagClosed.countDown()
+                }
+                val source = ProgramSource(VeloBundle.readMainBytecode(bag), observingStore, trackedClose)
+
+                val ready = CountDownLatch(1)
+                val finished = CountDownLatch(1)
+                val runFailure = AtomicReference<Throwable?>()
+                val session = VeloTerminalSession(
+                    onOutput = { chunk -> if (chunk.contains("READY")) ready.countDown() },
+                    onFinished = { err, _ ->
+                        runFailure.set(err)
+                        finished.countDown()
+                    },
+                )
+                session.start(source)
+                assertTrue("actor should have started", ready.await(5, TimeUnit.SECONDS))
+
+                // Simulate TerminalActivity.onDestroy() while the actor is still in slowRead().
+                session.stop()
+                source.close()
+
+                // Main thread stops, actor finishes reading cleanly, then bag closes.
+                assertTrue("main session should exit", finished.await(5, TimeUnit.SECONDS))
+                assertTrue("actor read should complete", actorReadDone.await(5, TimeUnit.SECONDS))
+                assertTrue("bag should close once actor pool terminates", bagClosed.await(5, TimeUnit.SECONDS))
+                assertEquals(null, runFailure.get())
+                assertEquals(null, actorReadError.get())
+                assertEquals("actor-ok", actorReadResult.get())
+            } finally {
+                bagFile.delete()
+            }
+        } finally {
+            velFile.delete()
+        }
+    }
+
+    @Test
+    fun stopDuringFileReadDoesNotBreakRerunOnSameProgramSource() {
+        val sourceCode = """
+            Terminal term = new Terminal();
+            Assets assets = new Assets();
+            int i = 0;
+            while (i < 200) {
+                str s = assets.readText("payload.txt");
+                if (i == 0) { term.print(s); };
+                i = i + 1;
+            };
+        """.trimIndent()
+
+        val velFile = File.createTempFile("velo-stop-rerun", ".vel").apply { writeText(sourceCode) }
+        val bagFile = File.createTempFile("velo-stop-rerun", ".bag")
+        try {
+            val compiled = VeloCompiler(registry()).compile(velFile.absolutePath)
+                ?: error("compilation failed")
+            val vbcBytes = ByteArrayOutputStream().also { baos ->
+                DataOutputStream(baos).use { Bytecode.write(compiled, it) }
+            }.toByteArray()
+            BagWriter.write(
+                mapOf(
+                    VeloBundle.ENTRY_MAIN to vbcBytes,
+                    "assets/payload.txt" to "rerun-ok".toByteArray(),
+                ),
+                bagFile,
+            )
+
+            val source = ProgramSource.fromBag(BagReader.open(bagFile))
+            try {
+                // First run: interrupt right while it is reading from the `.bag` file.
+                val firstSeen = CountDownLatch(1)
+                val firstDone = CountDownLatch(1)
+                val firstSession = VeloTerminalSession(
+                    onOutput = { firstSeen.countDown() },
+                    onFinished = { _, _ -> firstDone.countDown() },
+                )
+                firstSession.start(source)
+                assertTrue(firstSeen.await(5, TimeUnit.SECONDS))
+                firstSession.stop()
+                assertTrue(firstDone.await(5, TimeUnit.SECONDS))
+
+                // Second run ("Run again") on the exact same ProgramSource must still succeed.
+                val secondOut = StringBuilder()
+                val secondDone = CountDownLatch(1)
+                val secondErr = AtomicReference<Throwable?>()
+                val secondSession = VeloTerminalSession(
+                    onOutput = { secondOut.append(it) },
+                    onFinished = { err, _ ->
+                        secondErr.set(err)
+                        secondDone.countDown()
+                    },
+                )
+                secondSession.start(source)
+                assertTrue(secondDone.await(5, TimeUnit.SECONDS))
+                assertEquals(null, secondErr.get())
+                assertEquals("rerun-ok", secondOut.toString())
+            } finally {
+                source.close()
+            }
+        } finally {
+            velFile.delete()
+            bagFile.delete()
         }
     }
 }

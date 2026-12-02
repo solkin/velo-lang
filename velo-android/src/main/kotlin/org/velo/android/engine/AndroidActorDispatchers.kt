@@ -1,48 +1,61 @@
 package org.velo.android.engine
 
-import core.AssetBinding
-import core.AssetStore
 import core.Dispatcher
 import core.DispatcherFactory
-import core.EmptyAssetStore
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Android-side actor placement: spawned Velo actors run on a small daemon pool instead
  * of sharing the program's cooperative pump. That keeps UI callbacks responsive when an
  * actor performs blocking host work such as Time.sleep.
+ *
+ * [onTerminated] (when supplied) runs once after [shutdown] and after every in-flight
+ * actor task has finished — letting the session keep shared resources (like a `.bag`
+ * archive) open until no actor thread can read from them anymore.
  */
 class AndroidActorDispatcherFactory(
     parallelism: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
-    private val assetStore: AssetStore = EmptyAssetStore,
-    private val audioSession: AndroidAudioSession? = null,
+    onTerminated: (() -> Unit)? = null,
 ) : DispatcherFactory {
 
     private val threadCounter = AtomicInteger(0)
 
-    private val pool: ExecutorService =
-        Executors.newFixedThreadPool(parallelism.coerceAtLeast(1)) { runnable ->
+    private val pool: ExecutorService = run {
+        val threads = parallelism.coerceAtLeast(1)
+        val factory = ThreadFactory { runnable ->
             Thread(runnable, "velo-android-actor-${threadCounter.getAndIncrement()}").apply {
                 isDaemon = true
             }
         }
+        object : ThreadPoolExecutor(
+            threads,
+            threads,
+            0L,
+            TimeUnit.MILLISECONDS,
+            LinkedBlockingQueue(),
+            factory,
+        ) {
+            override fun terminated() {
+                onTerminated?.invoke()
+            }
+        }
+    }
 
-    override fun create(name: String): Dispatcher = AndroidActorDispatcher(pool, assetStore, audioSession)
+    override fun create(name: String): Dispatcher = AndroidActorDispatcher(pool)
 
     override fun shutdown() {
         pool.shutdown()
     }
 }
 
-private class AndroidActorDispatcher(
-    private val pool: Executor,
-    private val assetStore: AssetStore,
-    private val audioSession: AndroidAudioSession?,
-) : Dispatcher {
+private class AndroidActorDispatcher(private val pool: Executor) : Dispatcher {
 
     private val lock = Object()
     private val tasks = ArrayDeque<Runnable>()
@@ -73,9 +86,7 @@ private class AndroidActorDispatcher(
         val task = synchronized(lock) { tasks.removeFirstOrNull() }
         if (task != null) {
             try {
-                AssetBinding.withStore(assetStore) {
-                    AudioBinding.withSession(audioSession) { task.run() }
-                }
+                task.run()
             } catch (ex: Throwable) {
                 ex.printStackTrace()
             }

@@ -153,48 +153,17 @@ class DirAssetStore(private val root: File) : AssetStore {
 }
 
 /**
- * Per-run binding of the active [AssetStore].
- *
- * Uses [InheritableThreadLocal] so threads spawned directly from a run inherit it;
- * fixed actor thread pools should also install the captured store around task execution
- * (or let guest code construct `Assets` once on the main thread).
- */
-object AssetBinding {
-    private val local = InheritableThreadLocal<AssetStore?>()
-
-    fun current(): AssetStore = local.get() ?: EmptyAssetStore
-
-    fun set(store: AssetStore) {
-        local.set(store)
-    }
-
-    fun remove() {
-        local.remove()
-    }
-
-    inline fun <T> withStore(store: AssetStore, block: () -> T): T {
-        val prev = currentOrNull()
-        set(store)
-        return try {
-            block()
-        } finally {
-            if (prev != null) set(prev) else remove()
-        }
-    }
-
-    @PublishedApi
-    internal fun currentOrNull(): AssetStore? = local.get()
-}
-
-/**
  * The standard Velo `Assets` native: read-only access to the running program's bundled
  * assets (`assets/` inside a `.bag` package, or a sibling `assets/` directory in CLI dev mode).
  *
- * Shared across CLI, Android and any other JVM host so the Velo contract stays identical
- * everywhere with zero signature drift.
+ * Hosts inject the run's [AssetStore] explicitly via `NativeRegistry.register("Assets", VeloAssets::class) { VeloAssets.create(store) }`
+ * so main and actor threads share it without ThreadLocals. The public no-arg constructor
+ * exists for compile-time introspection and standalone runs with no assets.
  */
 class VeloAssets {
-    private val store: AssetStore = AssetBinding.current()
+
+    @Volatile
+    private var store: AssetStore = EmptyAssetStore
 
     fun exists(path: String): Boolean = store.exists(path)
 
@@ -205,4 +174,8 @@ class VeloAssets {
     fun readText(path: String): String = store.readText(path)
 
     fun readBytes(path: String): ByteArray = store.readBytes(path)
+
+    companion object {
+        fun create(store: AssetStore): VeloAssets = VeloAssets().apply { this.store = store }
+    }
 }

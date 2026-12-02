@@ -12,11 +12,16 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
-import java.nio.file.StandardOpenOption
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Metadata for one file stored inside a `.bag` archive. */
 data class BagEntry(
@@ -47,33 +52,43 @@ class ByteArrayBagSource(private val bytes: ByteArray) : BagSource {
 }
 
 /**
- * Random-access [BagSource] over a [FileChannel] (supports plain files, Android
- * `ParcelFileDescriptor` and APK `AssetFileDescriptor` sub-ranges via [baseOffset]/[length]).
+ * Random-access [BagSource] over a [RandomAccessFile] (supports sub-ranges via [baseOffset]/[length]).
+ *
+ * Deliberately uses [RandomAccessFile] instead of NIO `FileChannel`: `FileChannel` implements
+ * `InterruptibleChannel` and permanently closes the shared descriptor if any caller thread is
+ * interrupted (e.g. pressing Stop while reading), which would break concurrent actors and
+ * subsequent re-runs. [RandomAccessFile] is immune to thread interruption.
  */
-class FileChannelBagSource(
-    private val channel: FileChannel,
+class RandomAccessFileBagSource(
+    private val raf: RandomAccessFile,
     private val baseOffset: Long = 0L,
-    override val length: Long = channel.size() - baseOffset,
-    private val owner: Closeable = channel,
+    override val length: Long = raf.length() - baseOffset,
+    private val owner: Closeable = raf,
 ) : BagSource {
+
+    init {
+        require(baseOffset >= 0L && length >= 0L) {
+            "Invalid bag range: baseOffset=$baseOffset length=$length"
+        }
+    }
+
     override fun readAt(offset: Long, length: Int): ByteArray {
         if (offset < 0 || length < 0 || offset > this.length - length) {
             throw EOFException("Bag read out of bounds: offset=$offset length=$length total=${this.length}")
         }
         if (length == 0) return ByteArray(0)
         val out = ByteArray(length)
-        val buf = ByteBuffer.wrap(out)
-        var pos = baseOffset + offset
-        while (buf.hasRemaining()) {
-            val n = channel.read(buf, pos)
-            if (n < 0) throw EOFException("Unexpected EOF reading bag at offset $pos")
-            pos += n
+        synchronized(raf) {
+            raf.seek(baseOffset + offset)
+            raf.readFully(out)
         }
         return out
     }
 
     override fun close() {
-        owner.close()
+        synchronized(raf) {
+            owner.close()
+        }
     }
 }
 
@@ -171,13 +186,19 @@ object BagFormat {
  * Lazy random-access reader for `.bag` archives (`spec/velo-bag.yaml`).
  *
  * Reads and validates only the header + sorted TOC on [open]; entry payloads are read
- * on demand from [source] via O(log N) binary search. Thread-safe once opened.
+ * on demand from [source] via O(log N) binary search. Thread-safe once opened: after
+ * [close], no new read or stream may start, while already-active reads/streams finish
+ * cleanly before [source] is closed.
  */
 class BagReader private constructor(
     private val source: BagSource,
     val entries: List<BagEntry>,
     private val pathBytes: List<ByteArray>,
 ) : Closeable {
+
+    private val stateLock = Any()
+    private var closed = false
+    private var activeOps = 0
 
     fun entry(path: String): BagEntry? {
         val idx = indexOf(path.toByteArray(Charsets.UTF_8))
@@ -195,29 +216,39 @@ class BagReader private constructor(
         if (entry.size > Int.MAX_VALUE.toLong()) {
             throw IOException("Bag entry '${entry.path}' is too large (${entry.size} bytes)")
         }
-        return source.readAt(entry.offset, entry.size.toInt())
+        acquireOperation()
+        return try {
+            source.readAt(entry.offset, entry.size.toInt())
+        } finally {
+            releaseOperation()
+        }
+    }
+
+    /** Stream [entry]'s raw payload lazily without buffering it whole in memory. */
+    fun openStream(entry: BagEntry): InputStream {
+        acquireOperation()
+        return SourceInputStream(source, entry.offset, entry.offset + entry.size, onClose = ::releaseOperation)
     }
 
     fun readText(path: String): String = readBytes(path).toString(Charsets.UTF_8)
 
-    /** Direct children (file and subdirectory names) under [dir] (`""` for root), deduplicated and sorted. */
+    /**
+     * Direct children (file and subdirectory names) under [dir] (`""` for root),
+     * deduplicated and sorted by Kotlin/UTF-16 string order (matching [DirAssetStore.list]).
+     */
     fun list(dir: String): List<String> {
         val prefix = if (dir.isEmpty()) "" else "$dir/"
         var i = lowerBound(prefix.toByteArray(Charsets.UTF_8))
-        val result = ArrayList<String>()
-        var lastAdded: String? = null
+        val children = HashSet<String>()
         while (i < entries.size) {
             val path = entries[i].path
             if (!path.startsWith(prefix)) break
             val slash = path.indexOf('/', prefix.length)
             val child = if (slash < 0) path.substring(prefix.length) else path.substring(prefix.length, slash)
-            if (child != lastAdded) {
-                result.add(child)
-                lastAdded = child
-            }
+            children.add(child)
             i++
         }
-        return result
+        return children.sorted()
     }
 
     private fun indexOf(key: ByteArray): Int {
@@ -246,14 +277,40 @@ class BagReader private constructor(
     }
 
     override fun close() {
-        source.close()
+        val shouldClose = synchronized(stateLock) {
+            if (closed) return
+            closed = true
+            activeOps == 0
+        }
+        if (shouldClose) source.close()
+    }
+
+    private fun acquireOperation() {
+        synchronized(stateLock) {
+            if (closed) throw IOException("Bag archive is closed")
+            activeOps++
+        }
+    }
+
+    private fun releaseOperation() {
+        val shouldClose = synchronized(stateLock) {
+            activeOps--
+            closed && activeOps == 0
+        }
+        if (shouldClose) source.close()
     }
 
     companion object {
 
         fun open(file: File): BagReader {
-            val channel = FileChannel.open(file.toPath(), StandardOpenOption.READ)
-            return open(FileChannelBagSource(channel))
+            val raf = RandomAccessFile(file, "r")
+            val source = try {
+                RandomAccessFileBagSource(raf)
+            } catch (t: Throwable) {
+                runCatching { raf.close() }
+                throw t
+            }
+            return open(source)
         }
 
         fun open(bytes: ByteArray): BagReader = open(ByteArrayBagSource(bytes))
@@ -357,11 +414,25 @@ object BagWriter {
     }
 
     fun write(inputs: List<BagInput>, file: File) {
-        file.parentFile?.mkdirs()
-        FileOutputStream(file).use { fos ->
-            BufferedOutputStream(fos, COPY_BUFFER_SIZE).use { bos ->
-                write(inputs, bos)
+        val target = file.absoluteFile
+        val parent = target.parentFile ?: File(".")
+        parent.mkdirs()
+        // Write to a sibling temp file first so a failed or self-targeting build never truncates [file].
+        val tmp = File.createTempFile(".velo-bag-", ".tmp", parent)
+        try {
+            FileOutputStream(tmp).use { fos ->
+                BufferedOutputStream(fos, COPY_BUFFER_SIZE).use { bos ->
+                    write(inputs, bos)
+                }
             }
+            try {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (t: Throwable) {
+            tmp.delete()
+            throw t
         }
     }
 
@@ -429,17 +500,57 @@ object BagWriter {
         data.flush()
     }
 
-    /** Collect every regular file under [dir] into [BagInput] entries prefixed with [prefix]. */
-    fun collectDirectory(dir: File, prefix: String = ""): List<BagInput> {
+    /**
+     * Collect every regular file under [dir] into [BagInput] entries prefixed with [prefix].
+     *
+     * Never follows directory symlinks and rejects any symlink whose target escapes [dir]'s
+     * canonical root (matching [DirAssetStore]'s security boundary). If [exclude] is provided,
+     * any file resolving to the same canonical path (e.g., an output `.bag` placed inside `assets/`)
+     * is skipped rather than packed into itself.
+     */
+    fun collectDirectory(dir: File, prefix: String = "", exclude: File? = null): List<BagInput> {
         if (!dir.isDirectory) return emptyList()
-        val rootPath = dir.toPath()
+        val canonicalRoot = dir.canonicalFile
+        val rootPath = canonicalRoot.toPath()
+        val excludeCanonical = exclude?.canonicalFile
         val result = ArrayList<BagInput>()
-        dir.walkTopDown().filter { it.isFile }.forEach { file ->
-            val rel = rootPath.relativize(file.toPath()).toString().replace(File.separatorChar, '/')
-            val fullPath = if (prefix.isEmpty()) rel else "$prefix$rel"
-            result.add(BagInput(fullPath, file.length()) { FileInputStream(file) })
+        Files.walk(rootPath).use { stream ->
+            val iter = stream.iterator()
+            while (iter.hasNext()) {
+                val p = iter.next()
+                if (p == rootPath) continue
+                val rel = rootPath.relativize(p).toString().replace(File.separatorChar, '/')
+                val canonicalTarget = validateInputFile(p, canonicalRoot, rel) ?: continue
+                if (excludeCanonical != null && canonicalTarget == excludeCanonical) continue
+                val fullPath = if (prefix.isEmpty()) rel else "$prefix$rel"
+                result.add(BagInput(fullPath, Files.size(p)) { Files.newInputStream(p) })
+            }
         }
         return result
+    }
+
+    /**
+     * Validate a candidate input file [p] relative to [canonicalRoot]. Returns its canonical
+     * [File] when it is a packable regular file, `null` for directories/dangling in-root links,
+     * and throws [IllegalArgumentException] for directory symlinks or symlinks escaping [canonicalRoot].
+     */
+    internal fun validateInputFile(p: Path, canonicalRoot: File, rel: String): File? {
+        if (Files.isSymbolicLink(p)) {
+            val target = p.toFile().canonicalFile
+            if (!isWithinRoot(target, canonicalRoot)) {
+                throw IllegalArgumentException("Bag input symlink escapes root: '$rel'")
+            }
+            if (Files.isDirectory(p)) {
+                throw IllegalArgumentException("Bag input directory symlink is not allowed: '$rel'")
+            }
+            return if (Files.isRegularFile(p)) target else null
+        }
+        return if (Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) p.toFile().canonicalFile else null
+    }
+
+    private fun isWithinRoot(target: File, canonicalRoot: File): Boolean {
+        val base = canonicalRoot.path
+        return target.path == base || target.path.startsWith(base + File.separator)
     }
 
     private fun alignUp(value: Long, align: Long): Long {
@@ -448,26 +559,39 @@ object BagWriter {
     }
 }
 
-/** Sequential [InputStream] adapter over a [BagSource], used only while parsing the TOC. */
+/** Sequential [InputStream] adapter over a [BagSource] slice `[pos, limit)`. */
 private class SourceInputStream(
     private val source: BagSource,
     private var pos: Long,
+    private val limit: Long = source.length,
+    private val onClose: (() -> Unit)? = null,
 ) : InputStream() {
+    private val closed = AtomicBoolean(false)
+
     override fun read(): Int {
-        if (pos >= source.length) return -1
+        if (closed.get()) throw IOException("Stream is closed")
+        if (pos >= limit) return -1
         val b = source.readAt(pos, 1)[0]
         pos += 1
         return b.toInt() and 0xFF
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (off < 0 || len < 0 || len > b.size - off) throw IndexOutOfBoundsException()
+        if (closed.get()) throw IOException("Stream is closed")
         if (len == 0) return 0
-        val remaining = source.length - pos
+        val remaining = limit - pos
         if (remaining <= 0L) return -1
         val toRead = minOf(len.toLong(), remaining).toInt()
         val chunk = source.readAt(pos, toRead)
         System.arraycopy(chunk, 0, b, off, toRead)
         pos += toRead
         return toRead
+    }
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            onClose?.invoke()
+        }
     }
 }

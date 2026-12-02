@@ -3,19 +3,21 @@ package integration
 import Audio
 import Sound
 import compiler.VeloCompiler
-import core.AssetBinding
 import core.BagReader
 import core.BagWriter
 import core.Bytecode
 import core.NativeRegistry
 import core.VeloAssets
 import core.VeloBundle
+import main as cliMain
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 class AssetsBagTest {
@@ -71,16 +73,16 @@ class AssetsBagTest {
             BagReader.open(bagBytes).use { bag ->
                 val loaded = VeloBundle.readMainProgram(bag)
                 val store = VeloBundle.assetStore(bag)
+                val runRegistry = NativeRegistry()
+                    .register("Terminal", CaptureTerminal::class)
+                    .register("Assets", VeloAssets::class) { VeloAssets.create(store) }
+                    .register("ByteConsumer", ByteConsumer::class)
 
                 CaptureTerminal.sink = outVm1
-                AssetBinding.withStore(store) {
-                    vm.VeloRuntime(compileRegistry).run(loaded)
-                }
+                vm.VeloRuntime(runRegistry).run(loaded)
 
                 CaptureTerminal.sink = outVm3
-                AssetBinding.withStore(store) {
-                    vm3.VeloRuntime(compileRegistry).run(loaded)
-                }
+                vm3.VeloRuntime(runRegistry).run(loaded)
             }
 
             assertEquals("velo:315:false", outVm1.toString())
@@ -146,12 +148,17 @@ class AssetsBagTest {
             BagReader.open(bagBytes).use { bag ->
                 val loaded = VeloBundle.readMainProgram(bag)
                 val store = VeloBundle.assetStore(bag)
+                val runRegistry = NativeRegistry()
+                    .register("Terminal", CaptureTerminal::class)
+                    .register("Assets", VeloAssets::class) { VeloAssets.create(store) }
+                    .register(Audio::class)
+                    .register(Sound::class)
 
                 CaptureTerminal.sink = outVm1
-                AssetBinding.withStore(store) { vm.VeloRuntime(registry).run(loaded) }
+                vm.VeloRuntime(runRegistry).run(loaded)
 
                 CaptureTerminal.sink = outVm3
-                AssetBinding.withStore(store) { vm3.VeloRuntime(registry).run(loaded) }
+                vm3.VeloRuntime(runRegistry).run(loaded)
             }
 
             assertEquals("false:true", outVm1.toString())
@@ -169,6 +176,35 @@ class AssetsBagTest {
             )
         } finally {
             velFile.delete()
+        }
+    }
+
+    @Test
+    fun cliRepackPreservesAssetsAndMetaFromSourceBag() {
+        val dir = Files.createTempDirectory("velo-cli-repack").toFile()
+        val isolated = Files.createTempDirectory("velo-cli-repack-out").toFile()
+        try {
+            val assets = File(dir, "assets").apply { mkdirs() }
+            File(assets, "note.txt").writeText("kept-in-bag")
+            File(dir, "meta.json").writeText("""{"id":"repack-test"}""")
+            val vel = File(dir, "program.vel").apply {
+                writeText("Terminal t = new Terminal(); Assets a = new Assets(); t.print(a.readText(\"note.txt\"));")
+            }
+
+            val firstBag = File(isolated, "app.bag")
+            val copiedBag = File(isolated, "copy.bag")
+            cliMain(arrayOf(vel.absolutePath, firstBag.absolutePath))
+            // `isolated` has no assets/ or meta.json on disk; repacking must preserve entries from app.bag.
+            cliMain(arrayOf(firstBag.absolutePath, copiedBag.absolutePath))
+
+            assertContentEquals(firstBag.readBytes(), copiedBag.readBytes())
+            BagReader.open(copiedBag).use { bag ->
+                assertEquals("""{"id":"repack-test"}""", bag.readText(VeloBundle.ENTRY_META))
+                assertEquals("kept-in-bag", bag.readText("assets/note.txt"))
+            }
+        } finally {
+            dir.deleteRecursively()
+            isolated.deleteRecursively()
         }
     }
 

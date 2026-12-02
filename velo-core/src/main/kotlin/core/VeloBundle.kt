@@ -5,7 +5,8 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
-import java.io.FileInputStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /**
  * Velo package conventions layered on top of the generic `.bag` archive ([BagReader]/[BagWriter]).
@@ -30,12 +31,30 @@ object VeloBundle {
         }.toByteArray()
         val entries = ArrayList<BagInput>()
         entries.add(BagInput(ENTRY_MAIN, vbcBytes.size.toLong()) { vbcBytes.inputStream() })
-        val meta = File(sourceDir, ENTRY_META)
-        if (meta.isFile) {
-            entries.add(BagInput(ENTRY_META, meta.length()) { FileInputStream(meta) })
+        val canonicalSource = sourceDir.canonicalFile
+        val meta = File(canonicalSource, ENTRY_META)
+        val metaPath = meta.toPath()
+        if (Files.exists(metaPath, LinkOption.NOFOLLOW_LINKS)) {
+            val canonicalMeta = BagWriter.validateInputFile(metaPath, canonicalSource, ENTRY_META)
+            if (canonicalMeta != null && canonicalMeta != outFile.canonicalFile) {
+                entries.add(BagInput(ENTRY_META, Files.size(metaPath)) { Files.newInputStream(metaPath) })
+            }
         }
-        entries.addAll(BagWriter.collectDirectory(File(sourceDir, "assets"), ASSETS_PREFIX))
+        val assetsDir = File(canonicalSource, "assets")
+        val assetsPath = assetsDir.toPath()
+        if (Files.exists(assetsPath, LinkOption.NOFOLLOW_LINKS)) {
+            BagWriter.validateInputFile(assetsPath, canonicalSource, "assets")
+        }
+        entries.addAll(BagWriter.collectDirectory(assetsDir, ASSETS_PREFIX, exclude = outFile))
         BagWriter.write(entries, outFile)
+    }
+
+    /** Repack every entry from an existing [bag] into [outFile], preserving bytecode, metadata and assets. */
+    fun repack(bag: BagReader, outFile: File) {
+        val inputs = bag.entries.map { entry ->
+            BagInput(entry.path, entry.size) { bag.openStream(entry) }
+        }
+        BagWriter.write(inputs, outFile)
     }
 
     /** Raw bytecode bytes of the bundle's entry point (`main.vbc` by default). */

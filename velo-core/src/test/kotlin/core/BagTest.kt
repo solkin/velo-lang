@@ -4,9 +4,12 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
-import java.nio.channels.FileChannel
+import java.io.RandomAccessFile
 import java.nio.file.Files
-import java.nio.file.StandardOpenOption
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -59,7 +62,7 @@ class BagTest {
     }
 
     @Test
-    fun fileChannelSubRangeReadsEmbeddedBag() {
+    fun randomAccessFileSubRangeReadsEmbeddedBag() {
         val bagBytes = ByteArrayOutputStream().also {
             BagWriter.write(mapOf("main.vbc" to byteArrayOf(9, 8, 7), "assets/a.txt" to "ok".toByteArray()), it)
         }.toByteArray()
@@ -70,8 +73,8 @@ class BagTest {
             val suffix = ByteArray(45) { 0x11 }
             temp.writeBytes(prefix + bagBytes + suffix)
 
-            val channel = FileChannel.open(temp.toPath(), StandardOpenOption.READ)
-            val source = FileChannelBagSource(channel, baseOffset = prefix.size.toLong(), length = bagBytes.size.toLong())
+            val raf = RandomAccessFile(temp, "r")
+            val source = RandomAccessFileBagSource(raf, baseOffset = prefix.size.toLong(), length = bagBytes.size.toLong())
             BagReader.open(source).use { reader ->
                 assertContentEquals(byteArrayOf(9, 8, 7), reader.readBytes("main.vbc"))
                 assertEquals("ok", reader.readText("assets/a.txt"))
@@ -204,22 +207,238 @@ class BagTest {
             File(dir, "sub/bin.dat").writeBytes(byteArrayOf(10, 20, 30))
 
             val store = DirAssetStore(dir)
-            AssetBinding.withStore(store) {
-                val assets = VeloAssets()
-                assertTrue(assets.exists("hello.txt"))
-                assertEquals(5, assets.size("hello.txt"))
-                assertEquals("world", assets.readText("hello.txt"))
-                assertContentEquals(byteArrayOf(10, 20, 30), assets.readBytes("sub/bin.dat"))
-                assertEquals(listOf("hello.txt", "sub"), assets.list("").toList())
-                assertEquals(listOf("bin.dat"), assets.list("sub").toList())
-                assertFailsWith<IllegalArgumentException> { assets.exists("../escape") }
-            }
+            val assets = VeloAssets.create(store)
+            assertTrue(assets.exists("hello.txt"))
+            assertEquals(5, assets.size("hello.txt"))
+            assertEquals("world", assets.readText("hello.txt"))
+            assertContentEquals(byteArrayOf(10, 20, 30), assets.readBytes("sub/bin.dat"))
+            assertEquals(listOf("hello.txt", "sub"), assets.list("").toList())
+            assertEquals(listOf("bin.dat"), assets.list("sub").toList())
+            assertFailsWith<IllegalArgumentException> { assets.exists("../escape") }
 
-            // NativeDescriptor introspection check for VeloAssets
-            val registry = NativeRegistry().register("Assets", VeloAssets::class)
-            assertNotNull(registry.descriptor("Assets"))
+            // NativeDescriptor introspection check for VeloAssets (plain & factory registration)
+            val registry = NativeRegistry().register("Assets", VeloAssets::class) { VeloAssets.create(store) }
+            val desc = registry.descriptor("Assets")
+            assertNotNull(desc)
+            assertEquals(setOf("exists", "size", "list", "readText", "readBytes"), desc.methods.keys)
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun collectDirectoryRejectsEscapingAndDirectorySymlinks() {
+        val outer = Files.createTempDirectory("velo-bag-sym-outer").toFile()
+        val assets = File(outer, "assets").apply { mkdirs() }
+        val secret = File(outer, "secret.txt").apply { writeText("top-secret") }
+        val okFile = File(assets, "ok.txt").apply { writeText("ok") }
+        try {
+            // Escaping file symlink must be rejected.
+            val escapeLink = File(assets, "leak.txt").toPath()
+            Files.createSymbolicLink(escapeLink, secret.toPath())
+            assertFailsWith<IllegalArgumentException> {
+                BagWriter.collectDirectory(assets, VeloBundle.ASSETS_PREFIX)
+            }
+            Files.delete(escapeLink)
+
+            // Directory symlink must be rejected (prevents cycles and escapes).
+            val subDir = File(assets, "sub").apply { mkdirs() }
+            val dirLink = File(assets, "sub-link").toPath()
+            Files.createSymbolicLink(dirLink, subDir.toPath())
+            assertFailsWith<IllegalArgumentException> {
+                BagWriter.collectDirectory(assets, VeloBundle.ASSETS_PREFIX)
+            }
+            Files.delete(dirLink)
+
+            // Regular file (and in-root file symlink) pack cleanly.
+            val inRootLink = File(assets, "alias.txt").toPath()
+            Files.createSymbolicLink(inRootLink, okFile.toPath())
+            val collected = BagWriter.collectDirectory(assets, VeloBundle.ASSETS_PREFIX).map { it.path }.sorted()
+            assertEquals(listOf("assets/alias.txt", "assets/ok.txt"), collected)
+        } finally {
+            outer.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun packIntoAssetsDirSkipsOutputAndPreservesRebuildIntegrity() {
+        val project = Files.createTempDirectory("velo-bag-self-out").toFile()
+        val assets = File(project, "assets").apply { mkdirs() }
+        try {
+            File(assets, "sprite.bin").writeBytes(byteArrayOf(1, 2, 3))
+            File(project, "meta.json").writeText("""{"id":"demo"}""")
+            val outBag = File(assets, "out.bag")
+            val program = SerializedProgram(natives = emptyList(), frames = emptyList())
+
+            // First build writes assets/out.bag; second build must not pack out.bag into itself or fail.
+            VeloBundle.pack(program, project, outBag)
+            VeloBundle.pack(program, project, outBag)
+
+            BagReader.open(outBag).use { bag ->
+                assertEquals(listOf("assets/sprite.bin", "main.vbc", "meta.json"), bag.entries.map { it.path })
+                assertContentEquals(byteArrayOf(1, 2, 3), bag.readBytes("assets/sprite.bin"))
+                assertEquals("""{"id":"demo"}""", bag.readText("meta.json"))
+            }
+        } finally {
+            project.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun repackPreservesAllEntriesIncludingInPlace() {
+        val dir = Files.createTempDirectory("velo-bag-repack").toFile()
+        try {
+            val src = File(dir, "app.bag")
+            val copy = File(dir, "copy.bag")
+            BagWriter.write(
+                mapOf(
+                    VeloBundle.ENTRY_MAIN to byteArrayOf(0x5e, 0x10, 13, 3),
+                    VeloBundle.ENTRY_META to """{"id":"app"}""".toByteArray(),
+                    "assets/a.txt" to "alpha".toByteArray(),
+                    "assets/sub/b.bin" to byteArrayOf(9, 8, 7),
+                ),
+                src,
+            )
+
+            BagReader.open(src).use { bag -> VeloBundle.repack(bag, copy) }
+            assertContentEquals(src.readBytes(), copy.readBytes())
+
+            // In-place repack into the same file must succeed atomically without data loss.
+            val before = src.readBytes()
+            BagReader.open(src).use { bag -> VeloBundle.repack(bag, src) }
+            assertContentEquals(before, src.readBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun closeDefersClosingSourceUntilInFlightReadsFinish() {
+        val raw = ByteArrayOutputStream().also {
+            BagWriter.write(mapOf("assets/a.txt" to "payload".toByteArray()), it)
+        }.toByteArray()
+
+        val enteredRead = CountDownLatch(1)
+        val allowFinish = CountDownLatch(1)
+        val closes = AtomicInteger(0)
+        val blockingSource = object : BagSource {
+            private val delegate = ByteArrayBagSource(raw)
+            override val length: Long get() = delegate.length
+            override fun readAt(offset: Long, length: Int): ByteArray {
+                // Only block on payload reads (after header/TOC open).
+                if (length == 7) {
+                    enteredRead.countDown()
+                    assertTrue(allowFinish.await(5, TimeUnit.SECONDS))
+                }
+                if (closes.get() > 0) throw IOException("Source closed during active read")
+                return delegate.readAt(offset, length)
+            }
+            override fun close() {
+                closes.incrementAndGet()
+            }
+        }
+
+        val reader = BagReader.open(blockingSource)
+        val result = AtomicReference<String>()
+        val error = AtomicReference<Throwable>()
+        val t = Thread {
+            try {
+                result.set(reader.readText("assets/a.txt"))
+            } catch (e: Throwable) {
+                error.set(e)
+            }
+        }
+        t.start()
+        assertTrue(enteredRead.await(5, TimeUnit.SECONDS))
+
+        // Close while the background read is mid-flight: source must NOT close yet,
+        // and any NEW read/stream started after close() must be rejected immediately.
+        reader.close()
+        assertEquals(0, closes.get())
+        assertFailsWith<IOException> { reader.readBytes("assets/a.txt") }
+        assertFailsWith<IOException> { reader.openStream(reader.entry("assets/a.txt")!!) }
+
+        allowFinish.countDown()
+        t.join(5000)
+
+        assertNull(error.get())
+        assertEquals("payload", result.get())
+        assertEquals(1, closes.get())
+        assertFailsWith<IOException> { reader.readBytes("assets/a.txt") }
+    }
+
+    @Test
+    fun interruptedThreadReadingFileBagDoesNotCloseSharedArchive() {
+        val temp = File.createTempFile("velo-bag-interrupt", ".bag")
+        try {
+            BagWriter.write(mapOf("assets/a.txt" to "still-alive".toByteArray()), temp)
+            BagReader.open(temp).use { reader ->
+                // Simulate reading on an interrupted thread (e.g. Stop pressed during read).
+                val readFromInterrupted = AtomicReference<String>()
+                val worker = Thread {
+                    Thread.currentThread().interrupt()
+                    readFromInterrupted.set(reader.readText("assets/a.txt"))
+                }
+                worker.start()
+                worker.join(5000)
+                assertEquals("still-alive", readFromInterrupted.get())
+
+                // Subsequent reads on a fresh thread (e.g. "Run again") must still succeed.
+                assertEquals("still-alive", reader.readText("assets/a.txt"))
+            }
+        } finally {
+            temp.delete()
+        }
+    }
+
+    @Test
+    fun packRejectsEscapingMetaJsonAndAssetsSymlinks() {
+        val outer = Files.createTempDirectory("velo-bag-meta-sym").toFile()
+        val project = File(outer, "project").apply { mkdirs() }
+        val secret = File(outer, "secret.json").apply { writeText("""{"secret":true}""") }
+        val outsideDir = File(outer, "outside").apply {
+            mkdirs()
+            File(this, "leak.txt").writeText("leak")
+        }
+        try {
+            val program = SerializedProgram(natives = emptyList(), frames = emptyList())
+            val metaLink = File(project, VeloBundle.ENTRY_META).toPath()
+            Files.createSymbolicLink(metaLink, secret.toPath())
+            assertFailsWith<IllegalArgumentException> {
+                VeloBundle.pack(program, project, File(outer, "out.bag"))
+            }
+            Files.delete(metaLink)
+
+            val assetsLink = File(project, "assets").toPath()
+            Files.createSymbolicLink(assetsLink, outsideDir.toPath())
+            assertFailsWith<IllegalArgumentException> {
+                VeloBundle.pack(program, project, File(outer, "out.bag"))
+            }
+        } finally {
+            outer.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun bagListOrderMatchesDirAssetStore() {
+        val project = Files.createTempDirectory("velo-bag-list-order").toFile()
+        val assets = File(project, "assets").apply { mkdirs() }
+        try {
+            File(assets, "a").mkdirs()
+            File(assets, "a/child.txt").writeText("1")
+            File(assets, "a-b.txt").writeText("2")
+            File(assets, "a.txt").writeText("3")
+            File(assets, "b.txt").writeText("4")
+
+            val dirOrder = DirAssetStore(assets).list("").toList()
+            val outBag = File(project, "out.bag")
+            VeloBundle.pack(SerializedProgram(emptyList(), emptyList()), project, outBag)
+            val bagOrder = BagReader.open(outBag).use { VeloBundle.assetStore(it).list("").toList() }
+
+            assertEquals(listOf("a", "a-b.txt", "a.txt", "b.txt"), dirOrder)
+            assertEquals(dirOrder, bagOrder)
+        } finally {
+            project.deleteRecursively()
         }
     }
 }

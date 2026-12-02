@@ -1,6 +1,5 @@
 package org.velo.android.engine
 
-import core.AssetBinding
 import core.AssetStore
 import core.BagReader
 import core.Bytecode
@@ -18,15 +17,47 @@ import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
-/** A loaded program ready to run (either a standalone `.vbc` or a `.bag` bundle). */
+/**
+ * A loaded program ready to run (either a standalone `.vbc` or a `.bag` bundle).
+ *
+ * Reference-counted so the owner (`TerminalActivity`) can call [close] on destroy without
+ * closing the underlying [BagReader] / backing source out from under a still-unwinding
+ * [VeloTerminalSession] worker or actor thread: the backing resource closes only once
+ * both the owner and every active run have released it.
+ */
 class ProgramSource(
     val bytecode: ByteArray,
     val assets: AssetStore = EmptyAssetStore,
     private val backing: Closeable? = null,
 ) : Closeable {
+
+    private val refs = AtomicInteger(1)
+    private val ownerClosed = AtomicBoolean(false)
+
+    /** Acquire a reference for an active run; returns `false` if already closed. */
+    fun retain(): Boolean {
+        while (true) {
+            val cur = refs.get()
+            if (cur <= 0) return false
+            if (refs.compareAndSet(cur, cur + 1)) return true
+        }
+    }
+
+    /** Release one run reference, closing [backing] once the last reference drops. */
+    fun release() {
+        if (refs.decrementAndGet() == 0) {
+            backing?.close()
+        }
+    }
+
+    /** Release the owner's reference (idempotent). */
     override fun close() {
-        backing?.close()
+        if (ownerClosed.compareAndSet(false, true)) {
+            release()
+        }
     }
 
     companion object {
@@ -43,10 +74,10 @@ class ProgramSource(
 /**
  * One terminal run of a compiled Velo program.
  *
- * Loads a `.vbc` (optionally backed by an [AssetStore] from a `.bag` bundle) and runs
- * it to completion on a dedicated background thread, with its `Terminal`, `Assets` and
- * `Ui` natives bound to this session. [stop] cancels a waiting `input()` and interrupts
- * the run.
+ * Loads a `.vbc` (optionally backed by a [ProgramSource] from a `.bag` bundle) and runs
+ * it to completion on a dedicated background thread, injecting per-run `Assets` and
+ * `Audio` dependencies explicitly through [NativeRegistry] factories. [stop] cancels a
+ * waiting `input()`, releases audio and interrupts the run.
  */
 class VeloTerminalSession(
     private val onOutput: (String) -> Unit,
@@ -58,26 +89,42 @@ class VeloTerminalSession(
 
     private val binding = TerminalBinding(onOutput, stdin)
     private val audioSession = AndroidAudioSession(cacheDir)
-    private var thread: Thread? = null
+    @Volatile private var thread: Thread? = null
     @Volatile private var stopped = false
 
-    /** Start running [source]. Returns immediately; runs on a worker thread. */
+    /** Start running [source], retaining its backing archive until the run finishes. */
     fun start(source: ProgramSource) {
-        start(source.bytecode, source.assets)
+        if (stopped || !source.retain()) return
+        val program = try {
+            readProgram(source.bytecode)
+        } catch (t: Throwable) {
+            source.release()
+            throw t
+        }
+        val worker = Thread({
+            try {
+                run(program, source.assets, source)
+            } finally {
+                source.release()
+            }
+        }, "velo-run")
+        thread = worker
+        worker.start()
+        if (stopped) worker.interrupt()
     }
 
     /** Start running [bytecode] (raw `.vbc`) with [assets]. Returns immediately; runs on a worker thread. */
     fun start(bytecode: ByteArray, assets: AssetStore = EmptyAssetStore) {
+        if (stopped) return
         val program = readProgram(bytecode)
-        val worker = Thread({ run(program, assets) }, "velo-run")
+        val worker = Thread({ run(program, assets, null) }, "velo-run")
         thread = worker
         worker.start()
+        if (stopped) worker.interrupt()
     }
 
-    private fun run(program: SerializedProgram, assets: AssetStore) {
+    private fun run(program: SerializedProgram, assets: AssetStore, source: ProgramSource?) {
         AndroidTerminal.current.set(binding)
-        AssetBinding.set(assets)
-        AudioBinding.set(audioSession)
         uiHost?.let { UiBinding.current.set(UiBinding(it)) }
         var failure: Throwable? = null
         var stats: RunStats? = null
@@ -88,15 +135,31 @@ class VeloTerminalSession(
                 .register("FileSystem", VeloFileSystem::class)
                 .register("Http", VeloHttp::class)
                 .register("Socket", VeloSocket::class)
-                .register("Assets", VeloAssets::class)
-                .register("Audio", VeloAudio::class)
+                .register("Assets", VeloAssets::class) { VeloAssets.create(assets) }
+                .register("Audio", VeloAudio::class) { VeloAudio.create(audioSession) }
                 .register("Sound", VeloSound::class)
                 .registerUiNatives()
                 .register("Colors", org.velo.android.engine.ui.Colors::class)
                 .register("Icons", org.velo.android.engine.ui.Icons::class)
                 .register("TextStyles", org.velo.android.engine.ui.TextStyles::class)
             stats = VeloRuntime(natives)
-                .actorPlacement { AndroidActorDispatcherFactory(assetStore = assets, audioSession = audioSession) }
+                .actorPlacement {
+                    // Retain [source] until every actor pool thread finishes so stopping the
+                    // main thread or closing the Activity never closes the `.bag` under a
+                    // still-running actor read.
+                    val releaseSource: (() -> Unit)? = if (source != null) {
+                        if (!source.retain()) throw InterruptedException()
+                        source::release
+                    } else {
+                        null
+                    }
+                    try {
+                        AndroidActorDispatcherFactory(onTerminated = releaseSource)
+                    } catch (t: Throwable) {
+                        releaseSource?.invoke()
+                        throw t
+                    }
+                }
                 .run(program) { loop ->
                     // Let the UI host keep this loop alive while screens are shown.
                     uiHost?.attachLoop(loop)
@@ -108,8 +171,6 @@ class VeloTerminalSession(
         } finally {
             audioSession.release()
             AndroidTerminal.current.remove()
-            AssetBinding.remove()
-            AudioBinding.remove()
             UiBinding.current.remove()
             onFinished(failure, stats)
         }

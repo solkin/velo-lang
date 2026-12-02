@@ -55,7 +55,7 @@ android {
     }
 
     // Store bundled `.bag` packages uncompressed in the APK so AssetManager.openFd()
-    // can map them with FileChannelBagSource for lazy zero-copy random access.
+    // can map them with PreadBagSource for lazy zero-copy random access.
     androidResources {
         noCompress += "bag"
     }

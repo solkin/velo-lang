@@ -6,13 +6,17 @@ import android.media.SoundPool
 /**
  * Host implementation of the Velo `Audio` native (registered under `"Audio"`).
  * Mirrors the CLI's `Audio` surface one-for-one.
+ *
+ * The run's [AndroidAudioSession] is injected explicitly via `NativeRegistry.register("Audio", VeloAudio::class) { VeloAudio.create(session) }`
+ * so both main and actor threads share it without ThreadLocals.
  */
 class VeloAudio {
 
-    private val capturedSession: AndroidAudioSession? = AudioBinding.current()
+    @Volatile
+    private var boundSession: AndroidAudioSession? = null
 
     private fun session(): AndroidAudioSession =
-        capturedSession ?: AudioBinding.current() ?: error("Audio native used outside a Velo run")
+        boundSession ?: error("Audio native used outside a Velo run")
 
     fun sound(bytes: ByteArray): VeloSound = session().loadSfx(bytes)
 
@@ -21,6 +25,10 @@ class VeloAudio {
     fun volume(percent: Int): VeloAudio = apply { session().setMasterVolume(percent) }
 
     fun stopAll() = session().stopAll()
+
+    companion object {
+        fun create(session: AndroidAudioSession): VeloAudio = VeloAudio().apply { boundSession = session }
+    }
 }
 
 /**

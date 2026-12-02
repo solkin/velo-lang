@@ -1,5 +1,4 @@
 import compiler.VeloCompiler
-import core.AssetBinding
 import core.AssetStore
 import core.BagFormat
 import core.BagReader
@@ -7,9 +6,9 @@ import core.Bytecode
 import core.DirAssetStore
 import core.NativeRegistry
 import core.SerializedProgram
+import core.VeloAssets
 import core.VeloBundle
 import vm.VeloRuntime
-import java.io.Closeable
 import java.io.File
 
 /**
@@ -20,6 +19,7 @@ import java.io.File
  *   velo program.vel out.bag      compile and pack with sibling `meta.json` & `assets/`
  *   velo program.vbc              run pre-compiled bytecode
  *   velo app.bag                  run a `.bag` bundle
+ *   velo app.bag copy.bag         repack a `.bag` bundle preserving all assets and metadata
  */
 fun main(args: Array<String>) {
     if (args.isEmpty()) {
@@ -32,7 +32,7 @@ fun main(args: Array<String>) {
 
     val natives = NativeRegistry().registerDefaults()
 
-    var bagToClose: Closeable? = null
+    var sourceBag: BagReader? = null
     try {
         val loadedPair: Pair<SerializedProgram, AssetStore> = when {
             path.endsWith(".vel") -> {
@@ -42,7 +42,7 @@ fun main(args: Array<String>) {
             }
             path.endsWith(".bag") || BagFormat.isBag(inputFile) -> {
                 val reader = BagReader.open(inputFile)
-                bagToClose = reader
+                sourceBag = reader
                 val loaded = VeloBundle.readMainProgram(reader)
                 println("Bag read: ${reader.entries.size} entries, ${loaded.frames.size} frames / ${inputFile.length()} bytes")
                 loaded to VeloBundle.assetStore(reader)
@@ -64,7 +64,12 @@ fun main(args: Array<String>) {
         if (out != null) {
             val outFile = File(out)
             if (out.endsWith(".bag")) {
-                VeloBundle.pack(program, inputFile.absoluteFile.parentFile, outFile)
+                val existingBag = sourceBag
+                if (existingBag != null) {
+                    VeloBundle.repack(existingBag, outFile)
+                } else {
+                    VeloBundle.pack(program, inputFile.absoluteFile.parentFile, outFile)
+                }
                 println("Bag written: ${outFile.length()} bytes")
             } else {
                 Bytecode.write(program, outFile)
@@ -72,10 +77,9 @@ fun main(args: Array<String>) {
             }
         } else {
             println()
+            natives.register("Assets", VeloAssets::class) { VeloAssets.create(assets) }
             try {
-                AssetBinding.withStore(assets) {
-                    VeloRuntime(natives).run(program)
-                }
+                VeloRuntime(natives).run(program)
             } catch (ex: Throwable) {
                 // The VM already printed a diagnostic dump; surface a terse status
                 // and a non-zero exit so scripts and CI see the failure.
@@ -86,6 +90,6 @@ fun main(args: Array<String>) {
             }
         }
     } finally {
-        bagToClose?.close()
+        sourceBag?.close()
     }
 }

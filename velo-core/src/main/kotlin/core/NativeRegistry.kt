@@ -8,6 +8,7 @@ import kotlin.reflect.KClass
 data class NativeClassInfo(
     val veloName: String,
     val jvmClass: Class<*>,
+    val factory: (() -> Any)? = null,
 )
 
 /**
@@ -47,18 +48,32 @@ class NativeRegistry {
     /**
      * Register a native class with a custom Velo name
      */
-    fun register(veloName: String, jvmClass: Class<*>): NativeRegistry {
-        val info = NativeClassInfo(veloName, jvmClass)
-        byVeloName[veloName] = info
-        byJvmClass[jvmClass] = info
-        return this
-    }
+    fun register(veloName: String, jvmClass: Class<*>): NativeRegistry =
+        registerInternal(veloName, jvmClass, factory = null)
 
     /**
      * Register a native class with a custom Velo name using Kotlin KClass
      */
     fun register(veloName: String, jvmClass: KClass<*>): NativeRegistry {
         return register(veloName, jvmClass.java)
+    }
+
+    /**
+     * Register a zero-arg native class with an explicit host [factory], so runtime
+     * dependencies (assets, audio session, …) are injected per-run without ThreadLocals.
+     */
+    fun <T : Any> register(veloName: String, jvmClass: Class<T>, factory: () -> T): NativeRegistry =
+        registerInternal(veloName, jvmClass, factory)
+
+    fun <T : Any> register(veloName: String, jvmClass: KClass<T>, factory: () -> T): NativeRegistry =
+        register(veloName, jvmClass.java, factory)
+
+    private fun registerInternal(veloName: String, jvmClass: Class<*>, factory: (() -> Any)?): NativeRegistry {
+        val info = NativeClassInfo(veloName, jvmClass, factory)
+        byVeloName[veloName] = info
+        byJvmClass[jvmClass] = info
+        descriptors.remove(veloName)
+        return this
     }
 
     /**
@@ -131,7 +146,7 @@ class NativeRegistry {
     fun descriptor(veloName: String): NativeClassDescriptor? {
         descriptors[veloName]?.let { return it }
         val info = byVeloName[veloName] ?: return null
-        val descriptor = NativeClassDescriptor.introspect(info.veloName, info.jvmClass, registry = this)
+        val descriptor = NativeClassDescriptor.introspect(info.veloName, info.jvmClass, registry = this, factory = info.factory)
         descriptors[info.veloName] = descriptor
         return descriptor
     }

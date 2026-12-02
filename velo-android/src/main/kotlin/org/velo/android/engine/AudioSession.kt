@@ -216,31 +216,6 @@ class AndroidAudioSession(private val cacheDir: File) {
     }
 }
 
-/** Per-run binding of the active [AndroidAudioSession], propagated across worker & actor threads. */
-object AudioBinding {
-    private val local = InheritableThreadLocal<AndroidAudioSession?>()
-
-    fun current(): AndroidAudioSession? = local.get()
-
-    fun set(session: AndroidAudioSession) {
-        local.set(session)
-    }
-
-    fun remove() {
-        local.remove()
-    }
-
-    inline fun <T> withSession(session: AndroidAudioSession?, block: () -> T): T {
-        val prev = current()
-        if (session != null) set(session) else remove()
-        return try {
-            block()
-        } finally {
-            if (prev != null) set(prev) else remove()
-        }
-    }
-}
-
 /** In-memory [MediaDataSource] for [MediaPlayer] — avoids temp files for music tracks. */
 internal class ByteArrayMediaDataSource(private val data: ByteArray) : MediaDataSource() {
 

@@ -1,12 +1,10 @@
 package org.velo.android.engine
 
 import android.content.res.AssetManager
+import core.BagFormat
 import core.BagReader
-import core.FileChannelBagSource
 import core.VeloBundle
 import org.json.JSONObject
-import java.io.Closeable
-import java.io.FileInputStream
 import java.io.IOException
 
 /** A bundled demo, described by its `meta.json` and backed by a compiled `<id>.bag`. */
@@ -28,8 +26,8 @@ class SampleCatalog(private val assets: AssetManager) {
         ids().mapNotNull { id -> readMeta(id) }
 
     /**
-     * Open the `.bag` package for [id]. Uses `openFd` for zero-copy lazy access when
-     * stored uncompressed (`noCompress += "bag"`), falling back to stream read otherwise.
+     * Open the `.bag` package for [id]. Uses `openFd` + `pread` for zero-copy lazy access
+     * when stored uncompressed (`noCompress += "bag"`), falling back to stream read otherwise.
      */
     fun openBag(id: String): BagReader {
         val path = "samples/$id.bag"
@@ -39,23 +37,21 @@ class SampleCatalog(private val assets: AssetManager) {
             null
         }
         if (afd != null) {
-            return try {
-                val fis = FileInputStream(afd.fileDescriptor)
-                val owner = Closeable {
-                    runCatching { fis.close() }
-                    afd.close()
+            if (afd.declaredLength >= BagFormat.HEADER_SIZE) {
+                return try {
+                    val source = PreadBagSource(
+                        fd = afd.fileDescriptor,
+                        baseOffset = afd.startOffset,
+                        length = afd.declaredLength,
+                        owner = afd,
+                    )
+                    BagReader.open(source)
+                } catch (t: Throwable) {
+                    runCatching { afd.close() }
+                    throw t
                 }
-                val source = FileChannelBagSource(
-                    channel = fis.channel,
-                    baseOffset = afd.startOffset,
-                    length = afd.declaredLength,
-                    owner = owner,
-                )
-                BagReader.open(source)
-            } catch (t: Throwable) {
-                runCatching { afd.close() }
-                throw t
             }
+            afd.close()
         }
         val bytes = assets.open(path).use { it.readBytes() }
         return BagReader.open(bytes)
