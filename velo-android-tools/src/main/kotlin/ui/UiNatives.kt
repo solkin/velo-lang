@@ -5,14 +5,14 @@ import core.VeloFunction
 
 /** Register the `Ui` factory and every widget type (abstract bases are not registered). */
 fun NativeRegistry.registerUiStubs(): NativeRegistry = this
-    .register(Ui::class).register(Shape::class)
+    .register(Ui::class).register(Shape::class).register(Bitmap::class)
     .register(Text::class).register(Button::class).register(Field::class)
     .register(Chip::class).register(Toggle::class).register(ListItem::class)
-    .register(AppBar::class).register(Icon::class).register(Container::class)
-    .register(Surface::class).register(Drawer::class).register(Slider::class)
-    .register(Progress::class).register(ListView::class).register(Tabs::class)
-    .register(Nav::class).register(Canvas::class).register(Divider::class)
-    .register(Spacer::class)
+    .register(AppBar::class).register(Icon::class).register(Image::class)
+    .register(Container::class).register(Surface::class).register(Drawer::class)
+    .register(Slider::class).register(Progress::class).register(ListView::class)
+    .register(Tabs::class).register(Nav::class).register(Canvas::class)
+    .register(Divider::class).register(Spacer::class)
 
 /**
  * Compile-time signature mirrors of the Android UI widget natives
@@ -132,6 +132,13 @@ class Icon : Widget() {
     fun tint(color: String): Icon = nope()
 }
 
+@Suppress("unused")
+class Image : Widget() {
+    fun bitmap(bmp: Bitmap): Image = nope()
+    fun scaleType(spec: String): Image = nope()
+    fun pixelated(on: Boolean): Image = nope()
+}
+
 /** A container: holds children added with [add]. */
 @Suppress("unused")
 open class Container : Widget() {
@@ -201,6 +208,7 @@ class Canvas : Widget() {
     fun drawPath(spec: String): Shape = nope()
     fun drawPoints(spec: String, mode: String): Shape = nope()
     fun drawText(x: Int, y: Int, s: String, size: Int): Shape = nope()
+    fun drawBitmap(bmp: Bitmap, x: Int, y: Int, w: Int, h: Int): Shape = nope()
     fun clear(): Canvas = nope()
     fun aspectRatio(w: Int, h: Int): Canvas = nope()
     fun onTap(cb: VeloFunction): Canvas = nope()
@@ -230,6 +238,16 @@ class Shape {
     fun cap(spec: String): Shape = nope()
     fun join(spec: String): Shape = nope()
     fun gradient(x0: Int, y0: Int, x1: Int, y1: Int, from: String, to: String): Shape = nope()
+    fun pixelated(): Shape = nope()
+}
+
+/** Compile-time mirror of the Android `Bitmap` native (decoded raster handle / slice). */
+@Suppress("unused")
+class Bitmap {
+    fun width(): Int = nope()
+    fun height(): Int = nope()
+    fun slice(x: Int, y: Int, w: Int, h: Int): Bitmap = nope()
+    fun dispose() { nope() }
 }
 
 @Suppress("unused")
@@ -272,6 +290,8 @@ class Ui {
     fun listItem(headline: String): ListItem = nope()
 
     // icons & small widgets
+    fun bitmap(bytes: ByteArray): Bitmap = nope()
+    fun image(bmp: Bitmap): Image = nope()
     fun icon(name: String): Icon = nope()
     fun iconButton(name: String): Button = nope()
     fun fab(name: String): Button = nope()

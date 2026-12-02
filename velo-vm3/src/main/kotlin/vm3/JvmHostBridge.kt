@@ -107,7 +107,11 @@ internal class JvmHostBridge(
         VmType.Bool -> value as Boolean
         is VmType.Array -> {
             val src = value as VArray
-            if (jvmType.isArray) {
+            if (type.elementType == VmType.Byte && jvmType == ByteArray::class.java) {
+                if (src.size == 0) ByteArray(0)
+                else if (src.kind == TAG_BYTE) (src.backing as ByteArray).copyOf()
+                else ByteArray(src.size) { (src.getOrNull(it) as Number).toByte() }
+            } else if (jvmType.isArray) {
                 JArray.newInstance(jvmType.componentType, src.size).also { dst ->
                     for (i in 0 until src.size) {
                         JArray.set(dst, i, toHost(src.getOrNull(i), type.elementType, jvmType.componentType))
@@ -156,14 +160,23 @@ internal class JvmHostBridge(
         VmType.Str -> value as String
         VmType.Bool -> value as Boolean
         is VmType.Array -> {
-            val list: List<Any?> = when {
-                value == null -> emptyList()
-                value.javaClass.isArray -> List(JArray.getLength(value)) { JArray.get(value, it) }
-                value is List<*> -> value
-                else -> throw VeloError("Host value is not an array")
-            }
-            VArray(list.size).also { a ->
-                for (i in list.indices) a.setBoxed(i, fromHost(list[i], type.elementType, owner))
+            if (type.elementType == VmType.Byte && value is ByteArray) {
+                VArray(value.size).also { a ->
+                    if (value.isNotEmpty()) {
+                        a.kind = TAG_BYTE
+                        a.backing = value.copyOf()
+                    }
+                }
+            } else {
+                val list: List<Any?> = when {
+                    value == null -> emptyList()
+                    value.javaClass.isArray -> List(JArray.getLength(value)) { JArray.get(value, it) }
+                    value is List<*> -> value
+                    else -> throw VeloError("Host value is not an array")
+                }
+                VArray(list.size).also { a ->
+                    for (i in list.indices) a.setBoxed(i, fromHost(list[i], type.elementType, owner))
+                }
             }
         }
         is VmType.Tuple -> {

@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">Velo</string>
 
-    <string name="open_file_title">Open a .vbc file</string>
-    <string name="open_file_subtitle">Run your own compiled bytecode</string>
+    <string name="open_file_title">Open a .bag or .vbc file</string>
+    <string name="open_file_subtitle">Run your own bundle or compiled bytecode</string>
     <string name="samples_header">Samples</string>
     <string name="no_samples">No samples bundled.</string>
 

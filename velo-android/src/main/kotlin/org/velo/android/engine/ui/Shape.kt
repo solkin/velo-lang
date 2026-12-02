@@ -66,6 +66,14 @@ class Shape {
         }
     }
 
+    /** Disable bilinear filtering on bitmap draws for crisp pixel-art sprites. */
+    fun pixelated(): Shape = apply {
+        mutate { paint, _ ->
+            paint.isFilterBitmap = false
+            paint.isAntiAlias = false
+        }
+    }
+
     private fun mutate(block: (Paint, View) -> Unit) {
         val o = op ?: return
         val v = state?.av ?: return

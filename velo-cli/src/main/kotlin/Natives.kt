@@ -1,4 +1,5 @@
 import core.NativeRegistry
+import core.VeloAssets
 
 /**
  * The native classes every CLI-run program gets out of the box. An
@@ -11,3 +12,6 @@ fun NativeRegistry.registerDefaults(): NativeRegistry = this
     .register(FileSystem::class)
     .register(Http::class)
     .register(Socket::class)
+    .register("Assets", VeloAssets::class)
+    .register(Audio::class)
+    .register(Sound::class)

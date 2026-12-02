@@ -1,7 +1,10 @@
 package org.velo.android.engine
 
+import core.AssetBinding
+import core.AssetStore
 import core.Dispatcher
 import core.DispatcherFactory
+import core.EmptyAssetStore
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -15,6 +18,8 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 class AndroidActorDispatcherFactory(
     parallelism: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
+    private val assetStore: AssetStore = EmptyAssetStore,
+    private val audioSession: AndroidAudioSession? = null,
 ) : DispatcherFactory {
 
     private val threadCounter = AtomicInteger(0)
@@ -26,14 +31,18 @@ class AndroidActorDispatcherFactory(
             }
         }
 
-    override fun create(name: String): Dispatcher = AndroidActorDispatcher(pool)
+    override fun create(name: String): Dispatcher = AndroidActorDispatcher(pool, assetStore, audioSession)
 
     override fun shutdown() {
         pool.shutdown()
     }
 }
 
-private class AndroidActorDispatcher(private val pool: Executor) : Dispatcher {
+private class AndroidActorDispatcher(
+    private val pool: Executor,
+    private val assetStore: AssetStore,
+    private val audioSession: AndroidAudioSession?,
+) : Dispatcher {
 
     private val lock = Object()
     private val tasks = ArrayDeque<Runnable>()
@@ -64,7 +73,9 @@ private class AndroidActorDispatcher(private val pool: Executor) : Dispatcher {
         val task = synchronized(lock) { tasks.removeFirstOrNull() }
         if (task != null) {
             try {
-                task.run()
+                AssetBinding.withStore(assetStore) {
+                    AudioBinding.withSession(audioSession) { task.run() }
+                }
             } catch (ex: Throwable) {
                 ex.printStackTrace()
             }

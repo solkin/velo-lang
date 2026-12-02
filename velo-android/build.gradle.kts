@@ -53,6 +53,12 @@ android {
     buildFeatures {
         viewBinding = true
     }
+
+    // Store bundled `.bag` packages uncompressed in the APK so AssetManager.openFd()
+    // can map them with FileChannelBagSource for lazy zero-copy random access.
+    androidResources {
+        noCompress += "bag"
+    }
 }
 
 // Classpath used to compile the bundled .vel samples into .vbc at build time. The
@@ -82,10 +88,9 @@ dependencies {
     testImplementation(project(":velo-compiler"))
 }
 
-// Compiles each sample's .vel into assets/samples/<id>/program.vbc and copies the
-// authored meta.json next to it. The .vel sources live in the module root and never
-// ship — only the resulting .vbc + meta.json land in the APK's assets, which the app
-// enumerates at runtime to build the sample list.
+// Compiles each sample's .vel into assets/samples/<id>.bag (main.vbc + meta.json + assets/).
+// The .vel sources live in the module root and never ship — only the resulting .bag bundles
+// land in the APK's assets, which the app enumerates at runtime to build the sample list.
 val compileVeloSamples = tasks.register<CompileVeloSamplesTask>("compileVeloSamples") {
     samplesDir.set(layout.projectDirectory.dir("samples"))
     outputDir.set(layout.buildDirectory.dir("generated/veloSamples"))
@@ -153,24 +158,22 @@ abstract class CompileVeloSamplesTask : DefaultTask() {
             // A sample may split its sources across several .vel files (an engine plus the game,
             // say) that pull each other in via `import`. The compile entry point is `program.vel`
             // when present, else the sole .vel file — imported siblings resolve relative to it and
-            // are bundled into the one program.vbc.
+            // are bundled into the sample's main.vbc inside <id>.bag.
             val vels = dir.listFiles()?.filter { it.isFile && it.extension == "vel" }.orEmpty()
             val vel = vels.firstOrNull { it.name == "program.vel" }
                 ?: vels.singleOrNull()
                 ?: error("sample '$id' needs a program.vel (or a single .vel source)")
-            val sampleOut = samplesOut.resolve(id).apply { mkdirs() }
-            val vbc = sampleOut.resolve("program.vbc")
+            val bag = samplesOut.resolve("$id.bag")
 
             execOps.javaexec {
                 executable = javaLauncher.get().executablePath.asFile.absolutePath
                 classpath = compilerClasspath
                 mainClass.set(this@CompileVeloSamplesTask.mainClass)
-                args(vel.absolutePath, vbc.absolutePath)
+                args(vel.absolutePath, bag.absolutePath)
             }
-            require(vbc.exists()) { "compile produced no .vbc for sample '$id'" }
+            require(bag.exists()) { "compile produced no .bag for sample '$id'" }
 
-            dir.resolve("meta.json").copyTo(sampleOut.resolve("meta.json"), overwrite = true)
-            logger.lifecycle("velo sample: $id -> ${vbc.length()} bytes")
+            logger.lifecycle("velo sample: $id -> ${bag.length()} bytes")
         }
     }
 }

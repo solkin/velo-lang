@@ -2,8 +2,10 @@ package org.velo.android.engine.ui.view
 
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import core.VeloFunction
+import org.velo.android.engine.ui.Bitmap
 import org.velo.android.engine.ui.Shape
 
 /**
@@ -108,6 +110,18 @@ internal fun ViewState.drawText(x: Int, y: Int, s: String, size: Int): Shape = c
     val d = cv.density
     val paint = defaultPaint(cv).apply { textSize = cv.sp(size) }
     DrawOp(paint) { c, p -> c.drawText(s, x * d, y * d, p) }
+}
+
+/** A decoded [Bitmap] (whole or sliced) drawn into ([x],[y]) of size [w]×[h] in dp. */
+internal fun ViewState.drawBitmap(bmp: Bitmap, x: Int, y: Int, w: Int, h: Int): Shape {
+    val androidBmp = bmp.androidBitmap ?: return Shape.make(this, null)
+    val src = bmp.srcRect?.let { Rect(it) }
+    return canvasOp { cv ->
+        val d = cv.density
+        val dst = RectF(x * d, y * d, (x + w) * d, (y + h) * d)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        DrawOp(paint) { c, p -> c.drawBitmap(androidBmp, src, dst, p) }
+    }
 }
 
 /** Remove every shape from the canvas. */

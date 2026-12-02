@@ -12,7 +12,7 @@ import org.velo.android.engine.ui.view.*
 internal enum class Kind {
     NONE, TEXT, BUTTON, FIELD, SWITCH, CHECKBOX, SLIDER, CARD,
     COLUMN, ROW, BOX, SCROLL, PROGRESS, SPINNER, LIST, TABS, APPBAR, CANVAS,
-    ICON, ICON_BUTTON, FAB, CHIP, DIVIDER, SPACER, RADIO, RADIO_GROUP,
+    ICON, IMAGE, ICON_BUTTON, FAB, CHIP, DIVIDER, SPACER, RADIO, RADIO_GROUP,
     SURFACE, FLOW_ROW, FLOW_COLUMN, LAZY_ROW, LIST_ITEM,
     NAV_BAR, NAV_RAIL, DRAWER,
 }
@@ -148,6 +148,12 @@ class Icon : Widget() {
     fun tint(color: String): Icon = apply { state.tint(color) }
 }
 
+class Image : Widget() {
+    fun bitmap(bmp: Bitmap): Image = apply { state.bitmap(bmp) }
+    fun scaleType(spec: String): Image = apply { state.scaleType(spec) }
+    fun pixelated(on: Boolean): Image = apply { state.pixelated(on) }
+}
+
 /** A container: holds children added with [add]. */
 open class Container : Widget() {
     fun add(child: Any): Container = apply { state.add((child as Widget).state) }
@@ -208,6 +214,7 @@ class Canvas : Widget() {
     fun drawPath(spec: String): Shape = state.drawPath(spec)
     fun drawPoints(spec: String, mode: String): Shape = state.drawPoints(spec, mode)
     fun drawText(x: Int, y: Int, s: String, size: Int): Shape = state.drawText(x, y, s, size)
+    fun drawBitmap(bmp: Bitmap, x: Int, y: Int, w: Int, h: Int): Shape = state.drawBitmap(bmp, x, y, w, h)
     fun clear(): Canvas = apply { state.clearCanvas() }
     fun aspectRatio(w: Int, h: Int): Canvas = apply { state.aspectRatio(w, h) }
     fun onTap(cb: VeloFunction): Canvas = apply { state.onTap(cb) }
@@ -222,21 +229,22 @@ class Divider : Widget() {
 
 class Spacer : Widget()
 
-/** Register the `Ui` factory, `Shape`, and every widget type (abstract bases are not registered). */
+/** Register the `Ui` factory, `Shape`, `Bitmap`, and every widget type (abstract bases are not registered). */
 fun NativeRegistry.registerUiNatives(): NativeRegistry = this
     .register("Ui", VeloUi::class)
     .register("Shape", Shape::class)
+    .register("Bitmap", Bitmap::class)
     .register(Text::class).register(Button::class).register(Field::class)
     .register(Chip::class).register(Toggle::class).register(ListItem::class)
-    .register(AppBar::class).register(Icon::class).register(Container::class)
-    .register(Surface::class).register(Drawer::class).register(Slider::class)
-    .register(Progress::class).register(ListView::class).register(Tabs::class)
-    .register(Nav::class).register(Canvas::class).register(Divider::class)
-    .register(Spacer::class)
+    .register(AppBar::class).register(Icon::class).register(Image::class)
+    .register(Container::class).register(Surface::class).register(Drawer::class)
+    .register(Slider::class).register(Progress::class).register(ListView::class)
+    .register(Tabs::class).register(Nav::class).register(Canvas::class)
+    .register(Divider::class).register(Spacer::class)
 
 /** The Velo names every UI widget type registers under — for contract tests. */
 val uiWidgetNames: List<String> = listOf(
-    "Text", "Button", "Field", "Chip", "Toggle", "ListItem", "AppBar", "Icon",
+    "Text", "Button", "Field", "Chip", "Toggle", "ListItem", "AppBar", "Icon", "Image",
     "Container", "Surface", "Drawer", "Slider", "Progress", "ListView", "Tabs",
     "Nav", "Canvas", "Divider", "Spacer",
 )

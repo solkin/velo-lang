@@ -21,11 +21,17 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import com.google.android.material.color.MaterialColors
+import core.BagFormat
+import core.BagReader
+import core.FileChannelBagSource
 import org.velo.android.R
 import org.velo.android.databinding.ActivityTerminalBinding
+import org.velo.android.engine.ProgramSource
 import org.velo.android.engine.SampleCatalog
 import org.velo.android.engine.VeloTerminalSession
 import org.velo.android.engine.ui.UiScreenController
+import java.io.Closeable
+import java.io.FileInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -40,7 +46,7 @@ class TerminalActivity : AppCompatActivity() {
     private lateinit var binding: ActivityTerminalBinding
     private lateinit var ui: UiScreenController
     private var session: VeloTerminalSession? = null
-    private var bytecode: ByteArray? = null
+    private var programSource: ProgramSource? = null
 
     // The whole terminal stream as one coloured buffer, appended to incrementally
     // (never rebuilt) so output stays O(total chars), not O(chunks²).
@@ -94,7 +100,7 @@ class TerminalActivity : AppCompatActivity() {
         }
 
         try {
-            bytecode = loadBytecode()
+            programSource = loadProgram()
         } catch (e: Exception) {
             enqueue(OutputKind.SYSTEM, "Failed to load program: ${e.message}\n")
             setStatus(RunStatus.Failed(e.message ?: "load error"))
@@ -103,18 +109,52 @@ class TerminalActivity : AppCompatActivity() {
         launch()
     }
 
-    private fun loadBytecode(): ByteArray {
+    private fun loadProgram(): ProgramSource {
         val sampleId = intent.getStringExtra(EXTRA_SAMPLE_ID)
-        if (sampleId != null) return SampleCatalog(assets).bytecode(sampleId)
+        if (sampleId != null) {
+            return ProgramSource.fromBag(SampleCatalog(assets).openBag(sampleId))
+        }
 
         val uri = IntentCompat.getParcelableExtra(intent, EXTRA_URI, Uri::class.java)
             ?: error("no program to run")
-        return contentResolver.openInputStream(uri)?.use { it.readBytes() }
+
+        // Prefer a seekable ParcelFileDescriptor so `.bag` packages keep lazy random access;
+        // fall back to a full stream read for cloud/pipe URIs or plain `.vbc` files.
+        val pfd = runCatching { contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
+        if (pfd != null) {
+            try {
+                val fis = FileInputStream(pfd.fileDescriptor)
+                val channel = fis.channel
+                val size = runCatching { channel.size() }.getOrDefault(-1L)
+                if (size >= BagFormat.HEADER_SIZE) {
+                    val owner = Closeable {
+                        runCatching { fis.close() }
+                        pfd.close()
+                    }
+                    val source = FileChannelBagSource(channel, baseOffset = 0L, length = size, owner = owner)
+                    if (BagFormat.isBag(source.readAt(0L, 4))) {
+                        return ProgramSource.fromBag(BagReader.open(source))
+                    }
+                }
+                fis.close()
+                pfd.close()
+            } catch (t: Throwable) {
+                runCatching { pfd.close() }
+                throw t
+            }
+        }
+
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: error("cannot open file")
+        return if (BagFormat.isBag(bytes)) {
+            ProgramSource.fromBag(BagReader.open(bytes))
+        } else {
+            ProgramSource(bytes)
+        }
     }
 
     private fun launch() {
-        val code = bytecode ?: return
+        val source = programSource ?: return
         session?.stop()
         ui.reset() // clear any screens left by a previous run
         userStopped = false
@@ -142,9 +182,10 @@ class TerminalActivity : AppCompatActivity() {
                 }
             },
             uiHost = ui,
+            cacheDir = applicationContext.cacheDir,
         )
         session = s
-        s.start(code)
+        s.start(source)
     }
 
     @Deprecated("Back is routed to the UI screen stack first, then the terminal.")
@@ -323,10 +364,21 @@ class TerminalActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        session?.pauseAudio()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        session?.resumeAudio()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         mainHandler.removeCallbacks(flushRunnable)
-        if (isFinishing) session?.stop()
+        session?.stop()
+        programSource?.close()
     }
 
     companion object {

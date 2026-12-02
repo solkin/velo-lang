@@ -5,18 +5,17 @@ import org.velo.android.engine.ui.uiWidgetNames
 
 import com.google.android.material.button.MaterialButton
 import compiler.VeloCompiler
-import core.Bytecode
+import core.BagReader
 import core.NativeLinker
 import core.NativeRegistry
+import core.VeloAssets
+import core.VeloBundle
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.velo.android.engine.ui.Colors
 import org.velo.android.engine.ui.Icons
-import org.velo.android.engine.ui.Shape
 import org.velo.android.engine.ui.TextStyles
-import org.velo.android.engine.ui.VeloUi
-import java.io.DataInputStream
 import java.io.File
 
 /**
@@ -42,6 +41,9 @@ class UiNativeLinkTest {
         .register("FileSystem", VeloFileSystem::class)
         .register("Http", VeloHttp::class)
         .register("Socket", VeloSocket::class)
+        .register("Assets", VeloAssets::class)
+        .register("Audio", VeloAudio::class)
+        .register("Sound", VeloSound::class)
         .registerUiNatives()
         .register("Colors", Colors::class)
         .register("Icons", Icons::class)
@@ -66,16 +68,56 @@ class UiNativeLinkTest {
     @Test
     fun stubCompiledBytecodeLinksAgainstRealNatives() {
         val samplesRoot = File("build/generated/veloSamples/samples")
-        val vbcs = samplesRoot.listFiles()?.mapNotNull { dir ->
-            dir.resolve("program.vbc").takeIf { it.exists() }
-        }.orEmpty()
-        assumeTrue("stub-compiled sample .vbc present (run :compileVeloSamples)", vbcs.isNotEmpty())
+        val bags = samplesRoot.listFiles()?.filter { it.isFile && it.extension == "bag" }.orEmpty()
+        assumeTrue("stub-compiled sample .bag present (run :compileVeloSamples)", bags.isNotEmpty())
 
         // Every bundled sample's stub-compiled bytecode must link against the real natives —
-        // catches any stub-vs-implementation signature drift (Ui/View/Shape) for all samples.
-        for (vbc in vbcs) {
-            val program = DataInputStream(vbc.inputStream().buffered()).use { Bytecode.read(it) }
-            NativeLinker.link(program.natives, registry())
+        // catches any stub-vs-implementation signature drift (Ui/Widget/Shape/Bitmap/Assets) for all samples.
+        for (bagFile in bags) {
+            BagReader.open(bagFile).use { bag ->
+                val program = VeloBundle.readMainProgram(bag)
+                NativeLinker.link(program.natives, registry())
+            }
+        }
+    }
+
+    @Test
+    fun assetsAndGraphicsProgramCompilesAndLinksAgainstRealNatives() {
+        val source = """
+            Assets assets = new Assets();
+            Ui ui = new Ui();
+            if (assets.exists("sprites/hero.png")) {
+                Bitmap sheet = ui.bitmap(assets.readBytes("sprites/hero.png"));
+                Bitmap tile = sheet.slice(0, 0, sheet.width(), sheet.height());
+                Image pic = ui.image(tile).scaleType("fit").pixelated(true).width(64).height(64).corner(8);
+                pic.bitmap(sheet);
+                Canvas c = ui.canvas();
+                c.drawBitmap(tile, 0, 0, 32, 32).pixelated().alpha(90);
+                tile.dispose();
+            };
+            Audio audio = new Audio();
+            audio.volume(75);
+            if (assets.exists("sfx/jump.wav")) {
+                Sound sfx = audio.sound(assets.readBytes("sfx/jump.wav"));
+                sfx.volume(80).loop(false).play().pause().stop();
+                bool playing = sfx.isPlaying();
+                sfx.dispose();
+            };
+            if (assets.exists("bgm/theme.ogg")) {
+                Sound bgm = audio.music(assets.readBytes("bgm/theme.ogg"));
+                bgm.loop(true).volume(50).play();
+                audio.stopAll();
+                bgm.dispose();
+            };
+        """.trimIndent()
+        val velFile = File.createTempFile("velo-gfx-link", ".vel").apply { writeText(source) }
+        try {
+            val registry = registry()
+            val program = VeloCompiler(registry).compile(velFile.absolutePath)
+                ?: error("graphics/assets snippet failed to compile against real natives")
+            NativeLinker.link(program.natives, registry)
+        } finally {
+            velFile.delete()
         }
     }
 }

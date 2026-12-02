@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.RadioGroup
@@ -234,6 +235,18 @@ class VeloUi {
     }
 
     // --- icons & small widgets ---
+
+    /** Decode raw image bytes (PNG/WebP/JPEG) into a reusable [Bitmap] handle on the caller thread. */
+    fun bitmap(bytes: ByteArray): Bitmap = Bitmap.decode(bytes)
+
+    /** A raster image widget displaying a decoded [Bitmap] (whole or sliced). */
+    fun image(bmp: Bitmap): Image = build(Kind.IMAGE, ::Image) { ctx ->
+        AppCompatImageView(ctx).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageDrawable(bmp.toDrawable(pixelated = false))
+        } to null
+    }
 
     /** A standalone Material icon from the built-in set; recolour with `tint`. */
     fun icon(name: String): Icon = build(Kind.ICON, ::Icon) { ctx ->

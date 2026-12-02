@@ -80,9 +80,10 @@ object NativeBridge {
             ?: throw IllegalStateException("Data binding '$veloName' constructor returned null")
     }
 
-    /** Velo containers materialise as JVM arrays; adapt when the host wants a List. */
+    /** Velo containers materialise as JVM arrays; adapt when the host wants a List or primitive ByteArray. */
     private fun adapt(value: Any, target: Class<*>): Any = when {
         target.isInstance(value) || target.isPrimitive -> value
+        target == ByteArray::class.java && value is Array<*> -> ByteArray(value.size) { (value[it] as Number).toByte() }
         List::class.java.isAssignableFrom(target) && value is Array<*> -> value.toList()
         else -> value
     }

@@ -4,6 +4,8 @@ import org.velo.android.engine.ui.registerUiNatives
 import org.velo.android.engine.ui.uiWidgetNames
 
 import core.NativeRegistry
+import core.VeloAssets
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.velo.android.engine.ui.Colors
@@ -28,6 +30,9 @@ class NativeContractTest {
         .register("FileSystem", VeloFileSystem::class)
         .register("Http", VeloHttp::class)
         .register("Socket", VeloSocket::class)
+        .register("Assets", VeloAssets::class)
+        .register("Audio", VeloAudio::class)
+        .register("Sound", VeloSound::class)
         .registerUiNatives()
         .register("Colors", Colors::class)
         .register("Icons", Icons::class)
@@ -36,8 +41,13 @@ class NativeContractTest {
     @Test
     fun allDefaultNativesAreMappable() {
         val registry = registry()
-        for (name in listOf("Terminal", "Time", "FileSystem", "Http", "Socket", "Ui", "Shape", "Colors", "Icons", "TextStyles") + uiWidgetNames) {
+        for (name in listOf("Terminal", "Time", "FileSystem", "Http", "Socket", "Assets", "Audio", "Sound", "Ui", "Shape", "Bitmap", "Colors", "Icons", "TextStyles") + uiWidgetNames) {
             assertNotNull("native '$name' must build a descriptor", registry.descriptor(name))
         }
+        // Guard against Kotlin `internal` methods leaking onto the public Velo surface.
+        assertEquals(setOf("exists", "size", "list", "readText", "readBytes"), registry.descriptor("Assets")!!.methods.keys)
+        assertEquals(setOf("sound", "music", "volume", "stopAll"), registry.descriptor("Audio")!!.methods.keys)
+        assertEquals(setOf("play", "pause", "stop", "loop", "volume", "isPlaying", "dispose"), registry.descriptor("Sound")!!.methods.keys)
+        assertEquals(setOf("width", "height", "slice", "dispose"), registry.descriptor("Bitmap")!!.methods.keys)
     }
 }

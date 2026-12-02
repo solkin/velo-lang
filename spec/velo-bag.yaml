@@ -1,0 +1,53 @@
+# =============================================================================
+# velo-bag.yaml — Single Source of Truth for the Velo `.bag` bundle container.
+#
+# A `.bag` file packages a compiled Velo program (`main.vbc`), optional
+# metadata (`meta.json`), and read-only program assets (`assets/...`) into a
+# single portable, dependency-free binary archive.
+#
+# Design lineage: evolved from the `bag` format (big-endian length-prefixed raw
+# entries) with a fixed header and a sorted Table of Contents (TOC) at the front
+# for O(log N) lookup, lazy random access (`FileChannel` / `mmap`), and instant
+# streaming inspection without seeking to EOF.
+# =============================================================================
+
+format:
+  name: velo-bag
+  extension: .bag
+  magic: 0x56424147             # u32 BE — ASCII "VBAG"
+  version:
+    major: 1                    # u8 — reader MUST reject an unsupported major
+    minor: 0                    # u8 — informational; reader accepts any minor
+  endianness: big
+  alignment: 8                  # writer aligns each payload offset to 8 bytes; reader trusts TOC offsets
+  rules:
+    - "Reject if the leading u32 != magic (0x56424147)."
+    - "Reject if versionMajor != 1."
+    - "Reject if header flags != 0."
+    - "Paths are standard UTF-8 (NOT Modified UTF-8), POSIX relative: no leading/trailing '/', no '//', no '.' or '..' segments, no '\\', no NUL."
+    - "TOC entries MUST be strictly ascending by unsigned UTF-8 byte order (implies no duplicate paths)."
+    - "Reject any entry with unknown entryFlags (only 0 = raw/stored is defined in v1)."
+    - "For every entry: offset >= tocEnd, size >= 0, and offset + size <= fileLength (checked without overflow)."
+
+layout:
+  header:
+    - { name: magic,        enc: u32, const: 0x56424147 }
+    - { name: versionMajor, enc: u8,  const: 1 }
+    - { name: versionMinor, enc: u8,  const: 0 }
+    - { name: flags,        enc: u16, const: 0 }
+    - { name: entryCount,   enc: u32 }
+  toc:
+    repeat: entryCount
+    fields:
+      - { name: pathLen,    enc: u16 }
+      - { name: path,       enc: "u8[pathLen]", desc: "UTF-8 normalized relative POSIX path" }
+      - { name: entryFlags, enc: u8,            desc: "0 = raw (stored); non-zero reserved" }
+      - { name: offset,     enc: u64,           desc: "absolute byte offset from start of file" }
+      - { name: size,       enc: u64,           desc: "payload byte length" }
+  data:
+    desc: "Raw file payloads referenced by TOC offsets; padding bytes between payloads are 0x00."
+
+conventions:
+  entry_point: "main.vbc"       # default compiled bytecode entry point (future multi-vbc modules can sit beside it; optional "main" in meta.json may override)
+  metadata:    "meta.json"      # optional JSON descriptor (id, name, description, interactive, main)
+  assets_dir:  "assets/"        # prefix exposed read-only through the Velo `Assets` native
