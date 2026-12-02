@@ -1,6 +1,6 @@
 {
   "id": "bomberman",
   "name": "Bomberman",
-  "description": "Bomberman on a scrolling arena: chain-detonating bombs, breakable bricks, power-ups, enemies, a hidden exit.",
+  "description": "Classic NES-style Bomberman across 5 levels with pixel sprites, 7 enemy types, 6 power-ups, chain blasts and retro audio.",
   "interactive": true
 }

@@ -1,0 +1,146 @@
+# Bomberman — classic NES 16×16 spritesheet slices (`classic.png`) and audio bank.
+#
+# Coordinates match `Sprite.java` from bomberman-main 1-for-1 (16×16 tile grid on 256×256 PNG,
+# with `#FF00FF` color-key pre-converted to true alpha transparency).
+
+class SpriteBank(Ui ui, Assets assets) {
+    Bitmap sheet = ui.bitmap(assets.readBytes("textures/classic.png"))
+
+    Bitmap grass = sheet.slice(96, 0, 16, 16)
+    Bitmap wall = sheet.slice(80, 0, 16, 16)
+    Bitmap brick = sheet.slice(112, 0, 16, 16)
+    Bitmap portal = sheet.slice(64, 0, 16, 16)
+
+    array[Bitmap] brickDead = new array[Bitmap](3)
+    array[Bitmap] player = new array[Bitmap](12)       # 4 dirs × 3 frames
+    array[Bitmap] playerDead = new array[Bitmap](3)
+    array[Bitmap] bomb = new array[Bitmap](3)
+    array[Bitmap] flame = new array[Bitmap](21)        # 7 segment kinds × 3 frames
+    array[Bitmap] powerup = new array[Bitmap](6)
+    array[Bitmap] mob = new array[Bitmap](42)          # 7 kinds × 2 sides × 3 frames
+    array[Bitmap] mobFaceDead = new array[Bitmap](7)
+    array[Bitmap] mobPoof = new array[Bitmap](3)
+
+    func tile(int cx, int cy) Bitmap {
+        return sheet.slice(cx * 16, cy * 16, 16, 16)
+    }
+
+    func loadFlameRow(int kind, int cx, int cy, bool horiz) void {
+        for f in 0..3 {
+            let x = if horiz then cx + f else cx
+            let y = if horiz then cy else cy + f
+            flame[kind * 3 + f] = tile(x, y)
+        }
+    }
+
+    func loadMob(int kind, int leftCol, int topRow) void {
+        for f in 0..3 {
+            mob[(kind * 2) * 3 + f] = tile(leftCol, topRow + f)
+            mob[(kind * 2 + 1) * 3 + f] = tile(leftCol + 1, topRow + f)
+        }
+        mobFaceDead[kind] = tile(leftCol, topRow + 3)
+    }
+
+    func init() void {
+        for f in 0..3 {
+            brickDead[f] = tile(7, 1 + f)
+            player[0 * 3 + f] = tile(0, f)   # UP
+            player[1 * 3 + f] = tile(2, f)   # DOWN
+            player[2 * 3 + f] = tile(3, f)   # LEFT
+            player[3 * 3 + f] = tile(1, f)   # RIGHT
+            playerDead[f] = tile(4 + f, 2)
+            bomb[f] = tile(f, 3)
+            mobPoof[f] = tile(15, f)
+        }
+
+        # Flame segments: 0=center, 1=horiz, 2=vert, 3=left, 4=right, 5=top, 6=down
+        loadFlameRow(0, 0, 4, false)
+        loadFlameRow(1, 1, 7, false)
+        loadFlameRow(2, 1, 5, true)
+        loadFlameRow(3, 0, 7, false)
+        loadFlameRow(4, 2, 7, false)
+        loadFlameRow(5, 1, 4, true)
+        loadFlameRow(6, 1, 6, true)
+
+        powerup[0] = tile(0, 10)   # BombUp
+        powerup[1] = tile(1, 10)   # FireUp
+        powerup[2] = tile(2, 10)   # Skate
+        powerup[3] = tile(3, 10)   # Wallpass
+        powerup[4] = tile(5, 10)   # Bombpass
+        powerup[5] = tile(6, 10)   # Flamepass
+
+        loadMob(0, 9, 0)           # Balloom
+        loadMob(1, 11, 0)          # Oneal
+        loadMob(2, 13, 0)          # Dahl
+        loadMob(3, 8, 5)           # Minvo
+        loadMob(4, 10, 5)          # Kondoria
+        loadMob(5, 4, 5)           # Tiger / SpawnedTiger
+        loadMob(6, 12, 5)          # Pontan
+    }
+
+    func playerSprite(int dir, int frame) Bitmap {
+        return player[dir * 3 + (frame % 3)]
+    }
+
+    func flameSprite(int kind, int frame) Bitmap {
+        return flame[kind * 3 + (frame % 3)]
+    }
+
+    func mobSprite(int kind, int side, int frame) Bitmap {
+        return mob[(kind * 2 + side) * 3 + (frame % 3)]
+    }
+}
+
+let SND_PLACE_BOMB = 0
+let SND_EXPLODE = 1
+let SND_GET_ITEM = 2
+let SND_MOB_DEAD = 3
+let SND_PLAYER_DEAD = 4
+let SND_CLEAR_LEVEL = 5
+
+class SoundBank(Audio audio, Assets assets) {
+    bool sfxOn = true
+    bool bgmOn = true
+
+    Sound bgm = audio.music(assets.readBytes("sounds/music.m4a")).volume(45).loop(true)
+    Sound sPlace = audio.sound(assets.readBytes("sounds/placeBomb.wav")).volume(75)
+    Sound sExplode = audio.sound(assets.readBytes("sounds/explode.wav")).volume(85)
+    Sound sItem = audio.sound(assets.readBytes("sounds/getItem.wav")).volume(85)
+    Sound sMobDead = audio.sound(assets.readBytes("sounds/mobDead.wav")).volume(80)
+    Sound sPlayerDead = audio.sound(assets.readBytes("sounds/playerDead.wav")).volume(90)
+    Sound sClear = audio.sound(assets.readBytes("sounds/clearLevel.wav")).volume(95)
+
+    func startMusic() void {
+        if (bgmOn) { bgm.play() }
+    }
+
+    func pauseMusic() void {
+        bgm.pause()
+    }
+
+    func stopAll() void {
+        audio.stopAll()
+    }
+
+    func setSfx(bool on) void {
+        sfxOn = on
+    }
+
+    func setBgm(bool on) void {
+        bgmOn = on
+        if (on) { bgm.play() } else { bgm.pause() }
+    }
+
+    func play(int id) void {
+        if (!sfxOn) { return }
+        let s = when id {
+            0 -> sPlace
+            1 -> sExplode
+            2 -> sItem
+            3 -> sMobDead
+            4 -> sPlayerDead
+            else -> sClear
+        }
+        s.play()
+    }
+}

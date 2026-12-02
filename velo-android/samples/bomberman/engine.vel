@@ -1,0 +1,796 @@
+# Bomberman — classic NES simulation engine ported from bomberman-main.
+#
+# Grid: 31 × 13 tiles of 16 × 16 logical pixels (496 × 208 world, 240 × 208 scrolling viewport).
+# Includes all 5 levels, 7 enemy types (Balloom, Oneal, Dahl, Minvo, Kondoria, Tiger+split,
+# Pontan time-up gimmick), 6 power-ups (BombUp, FireUp, Skate, Wallpass, Bombpass, Flamepass),
+# chain-detonating bombs, 3-frame directional flames, brick crumble and floating score popups.
+
+import "std/random"
+import "sprites"
+
+# ---- directions ----------------------------------------------------------------------------
+let D_UP = 0
+let D_DOWN = 1
+let D_LEFT = 2
+let D_RIGHT = 3
+
+# ---- tile kinds ----------------------------------------------------------------------------
+let T_GRASS = 0
+let T_WALL = 1
+let T_BRICK = 2
+let T_BRICK_DYING = 3
+
+# ---- hidden / revealed tile contents -------------------------------------------------------
+let H_NONE = 0
+let H_PORTAL = 1
+let H_BOMB_UP = 2
+let H_FIRE_UP = 3
+let H_SKATE = 4
+let H_WALLPASS = 5
+let H_BOMBPASS = 6
+let H_FLAMEPASS = 7
+
+# ---- enemy kinds (matching SpriteBank mob indices 0..6) ------------------------------------
+let M_BALLOOM = 0
+let M_ONEAL = 1
+let M_DAHL = 2
+let M_MINVO = 3
+let M_KONDORIA = 4
+let M_TIGER = 5
+let M_PONTAN = 6
+
+# ---- flame segment kinds (matching SpriteBank flame indices 0..6) --------------------------
+let F_CENTER = 0
+let F_HORIZ = 1
+let F_VERT = 2
+let F_LEFT_LAST = 3
+let F_RIGHT_LAST = 4
+let F_TOP_LAST = 5
+let F_DOWN_LAST = 6
+
+# ---- game states ---------------------------------------------------------------------------
+let GS_BANNER = 0
+let GS_PLAYING = 1
+let GS_DYING = 2
+let GS_PAUSED = 3
+let GS_GAME_OVER = 4
+let GS_VICTORY = 5
+
+# ---- world & timing constants --------------------------------------------------------------
+let MAP_W = 31
+let MAP_H = 13
+let MAP_N = 403
+let TILE = 16
+let WORLD_W = 496
+let WORLD_H = 208
+let VIEW_W = 240
+let VIEW_H = 208
+
+let LEVELS_TOTAL = 5
+let MAX_BOMBS = 12
+let MAX_ENEMIES = 28
+let MAX_POPUPS = 12
+
+let BANNER_MS = 1800
+let BOMB_FUSE_MS = 2500
+let FLAME_MS = 500
+let BRICK_DYING_MS = 500
+let PLAYER_DEAD_MS = 800
+let MOB_DEAD_MS = 700
+let POPUP_MS = 900
+let LEVEL_TIME_SEC = 200
+let SKATE_MS = 20000
+let PASS_MS = 15000
+
+let BASE_PLAYER_SPEED = 0.044
+let SKATE_BONUS_SPEED = 0.018
+
+func iabs(int v) int { return if v < 0 then 0 - v else v }
+func fabs(float v) float { return if v < 0.0 then 0.0 - v else v }
+func clampInt(int v, int lo, int hi) int {
+    if (v < lo) { return lo }
+    if (v > hi) { return hi }
+    return v
+}
+func dirDx(int d) int { return when d { 2 -> -1  3 -> 1  else -> 0 } }
+func dirDy(int d) int { return when d { 0 -> -1  1 -> 1  else -> 0 } }
+
+class BombermanEngine(Assets assets, SoundBank sounds, Random rng) {
+    # ---- session state ---------------------------------------------------------------------
+    int state = GS_BANNER
+    int stateTimer = 0
+    int level = 1
+    int score = 0
+    int highScore = 0
+    int lives = 3
+    int timeLeft = LEVEL_TIME_SEC
+    int secAccum = 0
+    bool gimmickDone = false
+
+    # ---- grid (31 × 13 = 403 tiles) --------------------------------------------------------
+    array[int] tile = new array[int](MAP_N)
+    array[int] brickTimer = new array[int](MAP_N)
+    array[int] hidden = new array[int](MAP_N)
+    array[int] flameTimer = new array[int](MAP_N)
+    array[int] flameKind = new array[int](MAP_N)
+
+    # ---- player ----------------------------------------------------------------------------
+    float pX = 16.0
+    float pY = 16.0
+    int pDir = D_RIGHT
+    int pFrame = 0
+    int pAnimTimer = 0
+    bool pMoving = false
+    int maxBombs = 1
+    int flameRadius = 1
+    int skateTimer = 0
+    int wallpassTimer = 0
+    int bombpassTimer = 0
+    int flamepassTimer = 0
+
+    bool inUp = false
+    bool inDown = false
+    bool inLeft = false
+    bool inRight = false
+    int lastDir = D_RIGHT
+
+    # ---- bombs (pool of 12) ----------------------------------------------------------------
+    array[bool] bActive = new array[bool](MAX_BOMBS)
+    array[int] bCol = new array[int](MAX_BOMBS)
+    array[int] bRow = new array[int](MAX_BOMBS)
+    array[int] bTimer = new array[int](MAX_BOMBS)
+    array[int] bRadius = new array[int](MAX_BOMBS)
+    array[bool] bPassed = new array[bool](MAX_BOMBS)
+
+    # ---- enemies (pool of 28: state 0=inactive, 1=alive, 2=dying) --------------------------
+    array[int] eState = new array[int](MAX_ENEMIES)
+    array[int] eKind = new array[int](MAX_ENEMIES)
+    array[float] eX = new array[float](MAX_ENEMIES)
+    array[float] eY = new array[float](MAX_ENEMIES)
+    array[float] eSpeed = new array[float](MAX_ENEMIES)
+    array[int] eDir = new array[int](MAX_ENEMIES)
+    array[int] eSide = new array[int](MAX_ENEMIES)
+    array[int] eFrame = new array[int](MAX_ENEMIES)
+    array[int] eAnimTimer = new array[int](MAX_ENEMIES)
+    array[int] eStepTimer = new array[int](MAX_ENEMIES)
+    array[int] eMaxStepMs = new array[int](MAX_ENEMIES)
+    array[bool] eWallpass = new array[bool](MAX_ENEMIES)
+    array[bool] eSmart = new array[bool](MAX_ENEMIES)
+    array[int] ePoints = new array[int](MAX_ENEMIES)
+    array[int] eDeadTimer = new array[int](MAX_ENEMIES)
+    array[bool] eTigerSplitDone = new array[bool](MAX_ENEMIES)
+
+    # ---- floating score popups (pool of 12) ------------------------------------------------
+    array[bool] popActive = new array[bool](MAX_POPUPS)
+    array[int] popX = new array[int](MAX_POPUPS)
+    array[int] popY = new array[int](MAX_POPUPS)
+    array[int] popTimer = new array[int](MAX_POPUPS)
+    array[str] popText = new array[str](MAX_POPUPS)
+
+    # ---- helpers ---------------------------------------------------------------------------
+    func clearInputs() void {
+        inUp = false
+        inDown = false
+        inLeft = false
+        inRight = false
+    }
+
+    func clearPools() void {
+        for i in 0..MAP_N {
+            tile[i] = T_GRASS
+            brickTimer[i] = 0
+            hidden[i] = H_NONE
+            flameTimer[i] = 0
+            flameKind[i] = 0
+        }
+        for i in 0..MAX_BOMBS { bActive[i] = false }
+        for i in 0..MAX_ENEMIES { eState[i] = 0 }
+        for i in 0..MAX_POPUPS {
+            popActive[i] = false
+            popText[i] = ""
+        }
+    }
+
+    func addScore(int pts) void {
+        score += pts
+        if (score > highScore) { highScore = score }
+    }
+
+    func spawnPopup(int wx, int wy, str txt) void {
+        int slot = 0
+        for i in 0..MAX_POPUPS {
+            if (!popActive[i]) { slot = i; break }
+        }
+        popActive[slot] = true
+        popX[slot] = wx
+        popY[slot] = wy
+        popTimer[slot] = 0
+        popText[slot] = txt
+    }
+
+    func activeBombCount() int {
+        int c = 0
+        for i in 0..MAX_BOMBS {
+            if (bActive[i]) { c += 1 }
+        }
+        return c
+    }
+
+    func bombAt(int col, int row) int {
+        for i in 0..MAX_BOMBS {
+            if (bActive[i] && bCol[i] == col && bRow[i] == row) { return i }
+        }
+        return -1
+    }
+
+    func aliveEnemyCount() int {
+        int c = 0
+        for i in 0..MAX_ENEMIES {
+            if (eState[i] != 0) { c += 1 }
+        }
+        return c
+    }
+
+    func spawnEnemy(int kind, int col, int row, bool isChildTiger) void {
+        int slot = -1
+        for i in 0..MAX_ENEMIES {
+            if (eState[i] == 0) { slot = i; break }
+        }
+        if (slot < 0) { return }
+
+        eState[slot] = 1
+        eKind[slot] = kind
+        eX[slot] = col * TILE
+        eY[slot] = row * TILE
+        eDir[slot] = rng.nextIntBound(4)
+        eSide[slot] = if eDir[slot] == D_LEFT then 0 else 1
+        eFrame[slot] = 0
+        eAnimTimer[slot] = 0
+        eStepTimer[slot] = 0
+        eDeadTimer[slot] = 0
+        eTigerSplitDone[slot] = isChildTiger
+        eWallpass[slot] = (kind == M_KONDORIA || kind == M_PONTAN)
+        eSmart[slot] = (kind == M_ONEAL || kind == M_MINVO || kind == M_KONDORIA || kind == M_PONTAN)
+
+        ePoints[slot] = when kind {
+            0 -> 100
+            1 -> 200
+            2 -> 400
+            3 -> 800
+            4 -> 1000
+            5 -> if isChildTiger then 100 else 200
+            else -> 8000
+        }
+        eSpeed[slot] = when kind {
+            0 -> 0.022
+            1 -> 0.036
+            2 -> 0.034
+            3 -> 0.044
+            4 -> 0.014
+            5 -> if isChildTiger then 0.022 else 0.036
+            else -> 0.052
+        }
+        eMaxStepMs[slot] = when kind {
+            0 -> 3600
+            1 -> 900
+            2 -> 3800
+            3 -> 850
+            4 -> 1200
+            5 -> if isChildTiger then 900 else 2200
+            else -> 900
+        }
+    }
+
+    # ---- level loading (Level1.txt..Level5.txt) --------------------------------------------
+    func loadLevel(int num) void {
+        clearPools()
+        clearInputs()
+
+        let raw = assets.readText("levels/level${num}.txt")
+        let n = raw.len()
+        int pos = 0
+        while (pos < n && raw[pos] != 10) { pos += 1 }
+        if (pos < n && raw[pos] == 10) { pos += 1 }
+
+        int row = 0
+        int col = 0
+        while (pos < n && row < MAP_H) {
+            int ch = raw[pos]
+            if (ch == 10) {
+                row += 1
+                col = 0
+            } else if (ch != 13) {
+                if (col < MAP_W) {
+                    let idx = row * MAP_W + col
+                    if (ch == 35) { tile[idx] = T_WALL }
+                    else if (ch == 42) { tile[idx] = T_BRICK }
+                    else if (ch == 120) { tile[idx] = T_BRICK; hidden[idx] = H_PORTAL }
+                    else if (ch == 98)  { tile[idx] = T_BRICK; hidden[idx] = H_BOMB_UP }
+                    else if (ch == 102) { tile[idx] = T_BRICK; hidden[idx] = H_FIRE_UP }
+                    else if (ch == 115) { tile[idx] = T_BRICK; hidden[idx] = H_SKATE }
+                    else if (ch == 119) { tile[idx] = T_BRICK; hidden[idx] = H_WALLPASS }
+                    else if (ch == 101) { tile[idx] = T_BRICK; hidden[idx] = H_BOMBPASS }
+                    else if (ch == 100) { tile[idx] = T_BRICK; hidden[idx] = H_FLAMEPASS }
+                    else if (ch == 112) {
+                        pX = col * TILE
+                        pY = row * TILE
+                        pDir = D_RIGHT
+                        pFrame = 0
+                        pAnimTimer = 0
+                        pMoving = false
+                    }
+                    else if (ch >= 49 && ch <= 54) {
+                        spawnEnemy(ch - 49, col, row, false)
+                    }
+                }
+                col += 1
+            }
+            pos += 1
+        }
+
+        timeLeft = LEVEL_TIME_SEC
+        secAccum = 0
+        gimmickDone = false
+        skateTimer = 0
+        wallpassTimer = 0
+        bombpassTimer = 0
+        flamepassTimer = 0
+    }
+
+    func startBanner(int num) void {
+        level = num
+        loadLevel(num)
+        state = GS_BANNER
+        stateTimer = 0
+    }
+
+    func newGame() void {
+        score = 0
+        lives = 3
+        maxBombs = 1
+        flameRadius = 1
+        startBanner(1)
+        sounds.startMusic()
+    }
+
+    # ---- movement & collision --------------------------------------------------------------
+    func playerBlockedTile(int col, int row) bool {
+        if (col < 0 || col >= MAP_W || row < 0 || row >= MAP_H) { return true }
+        let t = tile[row * MAP_W + col]
+        if (t == T_WALL) { return true }
+        if ((t == T_BRICK || t == T_BRICK_DYING) && wallpassTimer <= 0) { return true }
+        let bi = bombAt(col, row)
+        return bi >= 0 && bombpassTimer <= 0 && bPassed[bi]
+    }
+
+    func enemyBlockedTile(int col, int row, bool wp) bool {
+        if (col < 0 || col >= MAP_W || row < 0 || row >= MAP_H) { return true }
+        let t = tile[row * MAP_W + col]
+        if (t == T_WALL) { return true }
+        if ((t == T_BRICK || t == T_BRICK_DYING) && !wp) { return true }
+        return bombAt(col, row) >= 0
+    }
+
+    func boxHitsPlayerGrid(float x, float y) bool {
+        let x0 = x.int() / TILE
+        let x1 = (x + 15.999).int() / TILE
+        let y0 = y.int() / TILE
+        let y1 = (y + 15.999).int() / TILE
+        return playerBlockedTile(x0, y0) || playerBlockedTile(x1, y0) ||
+            playerBlockedTile(x0, y1) || playerBlockedTile(x1, y1)
+    }
+
+    func boxHitsEnemyGrid(float x, float y, bool wp) bool {
+        let x0 = x.int() / TILE
+        let x1 = (x + 15.999).int() / TILE
+        let y0 = y.int() / TILE
+        let y1 = (y + 15.999).int() / TILE
+        return enemyBlockedTile(x0, y0, wp) || enemyBlockedTile(x1, y0, wp) ||
+            enemyBlockedTile(x0, y1, wp) || enemyBlockedTile(x1, y1, wp)
+    }
+
+    # ---- bombs & chain explosions ----------------------------------------------------------
+    func placeBomb() void {
+        if (state != GS_PLAYING || activeBombCount() >= maxBombs) { return }
+        let col = (pX.int() + 8) / TILE
+        let row = (pY.int() + 8) / TILE
+        if (col < 1 || col >= MAP_W - 1 || row < 1 || row >= MAP_H - 1) { return }
+        if (tile[row * MAP_W + col] != T_GRASS || bombAt(col, row) >= 0) { return }
+
+        int slot = -1
+        for i in 0..MAX_BOMBS {
+            if (!bActive[i]) { slot = i; break }
+        }
+        if (slot < 0) { return }
+
+        bActive[slot] = true
+        bCol[slot] = col
+        bRow[slot] = row
+        bTimer[slot] = BOMB_FUSE_MS
+        bRadius[slot] = flameRadius
+        bPassed[slot] = false
+        sounds.play(SND_PLACE_BOMB)
+    }
+
+    func igniteArm(int bc, int br, int dc, int dr, int radius, int midKind, int tipKind) void {
+        for step in 1..(radius + 1) {
+            let c = bc + dc * step
+            let r = br + dr * step
+            if (c < 0 || c >= MAP_W || r < 0 || r >= MAP_H) { return }
+            let idx = r * MAP_W + c
+            let t = tile[idx]
+            if (t == T_WALL || t == T_BRICK_DYING) { return }
+            if (t == T_BRICK) {
+                tile[idx] = T_BRICK_DYING
+                brickTimer[idx] = BRICK_DYING_MS
+                return
+            }
+            let hitBomb = bombAt(c, r)
+            if (hitBomb >= 0 && bTimer[hitBomb] > 1) {
+                bTimer[hitBomb] = 1
+            }
+            flameTimer[idx] = FLAME_MS
+            flameKind[idx] = if step == radius then tipKind else midKind
+        }
+    }
+
+    func detonateBomb(int slot) void {
+        if (!bActive[slot]) { return }
+        let bc = bCol[slot]
+        let br = bRow[slot]
+        let rad = bRadius[slot]
+        bActive[slot] = false
+
+        let center = br * MAP_W + bc
+        flameTimer[center] = FLAME_MS
+        flameKind[center] = F_CENTER
+
+        igniteArm(bc, br, -1, 0, rad, F_HORIZ, F_LEFT_LAST)
+        igniteArm(bc, br,  1, 0, rad, F_HORIZ, F_RIGHT_LAST)
+        igniteArm(bc, br,  0, -1, rad, F_VERT, F_TOP_LAST)
+        igniteArm(bc, br,  0,  1, rad, F_VERT, F_DOWN_LAST)
+        sounds.play(SND_EXPLODE)
+    }
+
+    func killPlayer() void {
+        if (state != GS_PLAYING) { return }
+        state = GS_DYING
+        stateTimer = 0
+        clearInputs()
+        spawnPopup(pX.int(), pY.int(), "-1")
+        sounds.play(SND_PLAYER_DEAD)
+    }
+
+    func killEnemy(int i) void {
+        if (eState[i] != 1) { return }
+        eState[i] = 2
+        eDeadTimer[i] = 0
+        addScore(ePoints[i])
+        spawnPopup(eX[i].int(), eY[i].int(), "+${ePoints[i]}")
+        sounds.play(SND_MOB_DEAD)
+    }
+
+    # ---- player update ---------------------------------------------------------------------
+    func updatePlayer(int dt) void {
+        if (skateTimer > 0)     { skateTimer = clampInt(skateTimer - dt, 0, SKATE_MS) }
+        if (wallpassTimer > 0)  { wallpassTimer = clampInt(wallpassTimer - dt, 0, PASS_MS) }
+        if (bombpassTimer > 0)  { bombpassTimer = clampInt(bombpassTimer - dt, 0, PASS_MS) }
+        if (flamepassTimer > 0) { flamepassTimer = clampInt(flamepassTimer - dt, 0, PASS_MS) }
+
+        let lastHeld = (lastDir == D_UP && inUp) || (lastDir == D_DOWN && inDown) ||
+            (lastDir == D_LEFT && inLeft) || (lastDir == D_RIGHT && inRight)
+        int wantDir = -1
+        if (lastHeld)     { wantDir = lastDir }
+        else if (inUp)    { wantDir = D_UP }
+        else if (inDown)  { wantDir = D_DOWN }
+        else if (inLeft)  { wantDir = D_LEFT }
+        else if (inRight) { wantDir = D_RIGHT }
+
+        let spd = if skateTimer > 0 then BASE_PLAYER_SPEED + SKATE_BONUS_SPEED else BASE_PLAYER_SPEED
+        let step = spd * dt
+
+        if (wantDir >= 0) {
+            pDir = wantDir
+            pMoving = true
+            let nx = pX + dirDx(wantDir) * step
+            let ny = pY + dirDy(wantDir) * step
+
+            if (!boxHitsPlayerGrid(nx, ny)) {
+                pX = nx
+                pY = ny
+            } else if (wantDir == D_UP || wantDir == D_DOWN) {
+                # Snap flush to the wall along Y, and gently slide into an adjacent open corridor along X.
+                let curRow = (pY.int() + 8) / TILE
+                let alignCol = (pX.int() + 8) / TILE
+                float targetX = alignCol * TILE
+                let nextRow = curRow + dirDy(wantDir)
+                if (!playerBlockedTile(alignCol, nextRow) && fabs(targetX - pX) <= 7.0) {
+                    if (pX < targetX) { pX = if pX + step > targetX then targetX else pX + step }
+                    else if (pX > targetX) { pX = if pX - step < targetX then targetX else pX - step }
+                } else {
+                    float flushY = curRow * TILE
+                    if (!boxHitsPlayerGrid(pX, flushY)) { pY = flushY }
+                }
+            } else {
+                let curCol = (pX.int() + 8) / TILE
+                let alignRow = (pY.int() + 8) / TILE
+                float targetY = alignRow * TILE
+                let nextCol = curCol + dirDx(wantDir)
+                if (!playerBlockedTile(nextCol, alignRow) && fabs(targetY - pY) <= 7.0) {
+                    if (pY < targetY) { pY = if pY + step > targetY then targetY else pY + step }
+                    else if (pY > targetY) { pY = if pY - step < targetY then targetY else pY - step }
+                } else {
+                    float flushX = curCol * TILE
+                    if (!boxHitsPlayerGrid(flushX, pY)) { pX = flushX }
+                }
+            }
+
+            pAnimTimer += dt
+            if (pAnimTimer >= 110) {
+                pAnimTimer = 0
+                pFrame = (pFrame + 1) % 3
+            }
+        } else {
+            pMoving = false
+            pFrame = 0
+            pAnimTimer = 0
+        }
+
+        # Mark freshly dropped bombs solid once the player steps off their tile
+        for i in 0..MAX_BOMBS {
+            if (bActive[i] && !bPassed[i]) {
+                float bx = bCol[i] * TILE
+                float by = bRow[i] * TILE
+                if (pX + TILE <= bx || pX >= bx + TILE || pY + TILE <= by || pY >= by + TILE) {
+                    bPassed[i] = true
+                }
+            }
+        }
+
+        let pCol = (pX.int() + 8) / TILE
+        let pRow = (pY.int() + 8) / TILE
+        let pIdx = pRow * MAP_W + pCol
+
+        if (flameTimer[pIdx] > 0 && flamepassTimer <= 0) {
+            killPlayer()
+            return
+        }
+
+        if (tile[pIdx] == T_GRASS && hidden[pIdx] != H_NONE) {
+            let h = hidden[pIdx]
+            if (h == H_PORTAL) {
+                if (aliveEnemyCount() == 0) {
+                    sounds.play(SND_CLEAR_LEVEL)
+                    addScore(500)
+                    if (level >= LEVELS_TOTAL) {
+                        state = GS_VICTORY
+                        stateTimer = 0
+                    } else {
+                        startBanner(level + 1)
+                    }
+                    return
+                }
+            } else {
+                hidden[pIdx] = H_NONE
+                sounds.play(SND_GET_ITEM)
+                if (h == H_BOMB_UP)       { maxBombs = clampInt(maxBombs + 1, 1, 8); spawnPopup(pX.int(), pY.int(), "+BOMB") }
+                else if (h == H_FIRE_UP)  { flameRadius = clampInt(flameRadius + 1, 1, 5); spawnPopup(pX.int(), pY.int(), "+FIRE") }
+                else if (h == H_SKATE)    { skateTimer = SKATE_MS; spawnPopup(pX.int(), pY.int(), "SPEED") }
+                else if (h == H_WALLPASS) { wallpassTimer = PASS_MS; spawnPopup(pX.int(), pY.int(), "WALL") }
+                else if (h == H_BOMBPASS) { bombpassTimer = PASS_MS; spawnPopup(pX.int(), pY.int(), "BOMB") }
+                else if (h == H_FLAMEPASS) { flamepassTimer = PASS_MS; spawnPopup(pX.int(), pY.int(), "FLAME") }
+            }
+        }
+    }
+
+    # ---- enemy AI & updates ----------------------------------------------------------------
+    func pickEnemyDir(int i) int {
+        let col = (eX[i].int() + 8) / TILE
+        let row = (eY[i].int() + 8) / TILE
+        let wp = eWallpass[i]
+
+        if (eSmart[i]) {
+            let pCol = (pX.int() + 8) / TILE
+            let pRow = (pY.int() + 8) / TILE
+            let hDir = if pCol < col then D_LEFT else if pCol > col then D_RIGHT else -1
+            let vDir = if pRow < row then D_UP else if pRow > row then D_DOWN else -1
+            let first = if rng.nextIntBound(2) == 0 then hDir else vDir
+            let second = if first == hDir then vDir else hDir
+            if (first >= 0 && !enemyBlockedTile(col + dirDx(first), row + dirDy(first), wp)) {
+                return first
+            }
+            if (second >= 0 && !enemyBlockedTile(col + dirDx(second), row + dirDy(second), wp)) {
+                return second
+            }
+        }
+
+        let start = rng.nextIntBound(4)
+        for k in 0..4 {
+            let d = (start + k) % 4
+            if (!enemyBlockedTile(col + dirDx(d), row + dirDy(d), wp)) { return d }
+        }
+        return start
+    }
+
+    func updateEnemies(int dt) void {
+        for i in 0..MAX_ENEMIES {
+            let st = eState[i]
+            if (st == 0) { continue }
+
+            if (st == 2) {
+                eDeadTimer[i] += dt
+                if (eKind[i] == M_TIGER && !eTigerSplitDone[i] && eDeadTimer[i] >= 500) {
+                    eTigerSplitDone[i] = true
+                    let tc = (eX[i].int() + 8) / TILE
+                    let tr = (eY[i].int() + 8) / TILE
+                    if (!enemyBlockedTile(tc, tr, false))     { spawnEnemy(M_TIGER, tc, tr, true) }
+                    if (!enemyBlockedTile(tc + 1, tr, false)) { spawnEnemy(M_TIGER, tc + 1, tr, true) }
+                    if (!enemyBlockedTile(tc - 1, tr, false)) { spawnEnemy(M_TIGER, tc - 1, tr, true) }
+                }
+                if (eDeadTimer[i] >= MOB_DEAD_MS) { eState[i] = 0 }
+                continue
+            }
+
+            let step = eSpeed[i] * dt
+            let d = eDir[i]
+            let nx = eX[i] + dirDx(d) * step
+            let ny = eY[i] + dirDy(d) * step
+
+            eStepTimer[i] += dt
+            if (!boxHitsEnemyGrid(nx, ny, eWallpass[i])) {
+                eX[i] = nx
+                eY[i] = ny
+                if (eStepTimer[i] >= eMaxStepMs[i]) {
+                    let col = (eX[i].int() + 8) / TILE
+                    let row = (eY[i].int() + 8) / TILE
+                    if (fabs(eX[i] - col * TILE) < 2.0 && fabs(eY[i] - row * TILE) < 2.0) {
+                        eX[i] = col * TILE
+                        eY[i] = row * TILE
+                        eStepTimer[i] = 0
+                        eDir[i] = pickEnemyDir(i)
+                    }
+                }
+            } else {
+                let col = (eX[i].int() + 8) / TILE
+                let row = (eY[i].int() + 8) / TILE
+                eX[i] = col * TILE
+                eY[i] = row * TILE
+                eStepTimer[i] = 0
+                eDir[i] = pickEnemyDir(i)
+            }
+
+            if (eDir[i] == D_LEFT) { eSide[i] = 0 }
+            else if (eDir[i] == D_RIGHT) { eSide[i] = 1 }
+
+            eAnimTimer[i] += dt
+            if (eAnimTimer[i] >= 160) {
+                eAnimTimer[i] = 0
+                eFrame[i] = (eFrame[i] + 1) % 3
+            }
+
+            let eCol = (eX[i].int() + 8) / TILE
+            let eRow = (eY[i].int() + 8) / TILE
+            if (eCol >= 0 && eCol < MAP_W && eRow >= 0 && eRow < MAP_H &&
+                flameTimer[eRow * MAP_W + eCol] > 0) {
+                killEnemy(i)
+            }
+
+            if (eState[i] == 1 && state == GS_PLAYING &&
+                iabs(pX.int() - eX[i].int()) < 11 && iabs(pY.int() - eY[i].int()) < 11) {
+                killPlayer()
+            }
+        }
+    }
+
+    func updateWorldTimers(int dt, bool tickClock) void {
+        if (tickClock && timeLeft > 0) {
+            secAccum += dt
+            while (secAccum >= 1000 && timeLeft > 0) {
+                secAccum -= 1000
+                timeLeft -= 1
+            }
+            if (timeLeft == 0 && !gimmickDone) {
+                gimmickDone = true
+                for k in 0..5 { spawnEnemy(M_PONTAN, 1 + k * 2, 1, false) }
+                spawnPopup(pX.int(), pY.int(), "TIME UP!")
+            }
+        }
+
+        for i in 0..MAX_BOMBS {
+            if (bActive[i]) {
+                bTimer[i] -= dt
+                if (bTimer[i] <= 0) { detonateBomb(i) }
+            }
+        }
+
+        for i in 0..MAP_N {
+            if (flameTimer[i] > 0) {
+                flameTimer[i] = clampInt(flameTimer[i] - dt, 0, FLAME_MS)
+            }
+            if (tile[i] == T_BRICK_DYING) {
+                brickTimer[i] -= dt
+                if (brickTimer[i] <= 0) {
+                    tile[i] = T_GRASS
+                    brickTimer[i] = 0
+                }
+            }
+        }
+
+        for i in 0..MAX_POPUPS {
+            if (popActive[i]) {
+                popTimer[i] += dt
+                if (popTimer[i] >= POPUP_MS) { popActive[i] = false }
+            }
+        }
+    }
+
+    # ---- UI actions ------------------------------------------------------------------------
+    func setDirInput(int dir, bool pressed) void {
+        if (dir == D_UP)         { inUp = pressed }
+        else if (dir == D_DOWN)  { inDown = pressed }
+        else if (dir == D_LEFT)  { inLeft = pressed }
+        else if (dir == D_RIGHT) { inRight = pressed }
+        if (pressed) { lastDir = dir }
+    }
+
+    func togglePause() void {
+        if (state == GS_PLAYING) {
+            state = GS_PAUSED
+            clearInputs()
+            sounds.pauseMusic()
+        } else if (state == GS_PAUSED) {
+            state = GS_PLAYING
+            sounds.startMusic()
+        }
+    }
+
+    func actionPressed() void {
+        if (state == GS_PLAYING)      { placeBomb() }
+        else if (state == GS_PAUSED)  { togglePause() }
+        else if (state == GS_GAME_OVER || state == GS_VICTORY) { newGame() }
+    }
+
+    func nextStage() void {
+        if (state == GS_PLAYING || state == GS_BANNER) {
+            startBanner(if level >= LEVELS_TOTAL then 1 else level + 1)
+        }
+    }
+
+    # ---- master tick -----------------------------------------------------------------------
+    func update(int rawDt) void {
+        if (rawDt <= 0) { return }
+        let dt = if rawDt > 40 then 40 else rawDt
+
+        if (state == GS_BANNER) {
+            stateTimer += dt
+            if (stateTimer >= BANNER_MS) {
+                state = GS_PLAYING
+                stateTimer = 0
+            }
+            return
+        }
+
+        if (state == GS_PLAYING) {
+            updateWorldTimers(dt, true)
+            updatePlayer(dt)
+            if (state == GS_PLAYING) { updateEnemies(dt) }
+            return
+        }
+
+        if (state == GS_DYING) {
+            updateWorldTimers(dt, false)
+            stateTimer += dt
+            if (stateTimer >= PLAYER_DEAD_MS) {
+                lives -= 1
+                if (lives <= 0) {
+                    lives = 0
+                    state = GS_GAME_OVER
+                    stateTimer = 0
+                    sounds.pauseMusic()
+                } else {
+                    startBanner(level)
+                }
+            }
+        }
+    }
+}
