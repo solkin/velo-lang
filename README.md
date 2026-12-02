@@ -301,7 +301,7 @@ See [Standard Library](docs/17-standard-library.md) for the full reference.
 
 The project is split into focused Gradle modules so the compiler and the VM can be used independently:
 
-- `velo-core` — shared contracts: the `Op` instruction set (58 ops), `VmType`, the `.vbc` bytecode format (`Bytecode`), `.bag` bundles (`Bag` / `VeloBundle`), `AssetStore` / `VeloAssets`, and the native-interop registry/descriptors. No execution engine.
+- `velo-core` — shared contracts: the `Op` instruction set (58 ops), `VmType`, the `.vbc` bytecode format (`Bytecode`), `.bag` bundles (`Bag` / `VeloBundle`), `AssetStore` / `VeloAssets`, `VeloSocket` / `SocketSession`, and the native-interop registry/descriptors. No execution engine.
 - `velo-compiler` — parser and compiler: `.vel` sources → `SerializedProgram`. Depends only on `velo-core`; a build tool can compile bytecode without the VM.
 - `velo-vm` — the execution engine shipped by the CLI: interpreter, records, memory, actors, and the embedding API (`VeloRuntime`). Depends only on `velo-core`.
 - `velo-vm2` — a clean-room reimplementation of the VM written from `spec/velo-bytecode.yaml` and verified against the conformance corpus (parity gate).

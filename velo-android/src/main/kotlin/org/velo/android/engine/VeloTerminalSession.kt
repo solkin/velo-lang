@@ -6,8 +6,10 @@ import core.Bytecode
 import core.EmptyAssetStore
 import core.NativeRegistry
 import core.SerializedProgram
+import core.SocketSession
 import core.VeloAssets
 import core.VeloBundle
+import core.VeloSocket
 import org.velo.android.engine.ui.UiBinding
 import org.velo.android.engine.ui.UiHost
 import org.velo.android.engine.ui.registerUiNatives
@@ -89,6 +91,7 @@ class VeloTerminalSession(
 
     private val binding = TerminalBinding(onOutput, stdin)
     private val audioSession = AndroidAudioSession(cacheDir)
+    private val socketSession = SocketSession()
     @Volatile private var thread: Thread? = null
     @Volatile private var stopped = false
 
@@ -134,7 +137,7 @@ class VeloTerminalSession(
                 .register("Time", VeloTime::class)
                 .register("FileSystem", VeloFileSystem::class)
                 .register("Http", VeloHttp::class)
-                .register("Socket", VeloSocket::class)
+                .register("Socket", VeloSocket::class) { VeloSocket.create(socketSession) }
                 .register("Assets", VeloAssets::class) { VeloAssets.create(assets) }
                 .register("Audio", VeloAudio::class) { VeloAudio.create(audioSession) }
                 .register("Sound", VeloSound::class)
@@ -169,6 +172,7 @@ class VeloTerminalSession(
         } catch (e: Throwable) {
             if (!stopped) failure = e
         } finally {
+            socketSession.closeAll()
             audioSession.release()
             AndroidTerminal.current.remove()
             UiBinding.current.remove()
@@ -188,9 +192,10 @@ class VeloTerminalSession(
     /** Signal end-of-input (Ctrl-D): pending reads drain, then the guest sees EOF. */
     fun endInput() = stdin.signalEof()
 
-    /** Stop the run: unblock a read-waiting guest, release audio and interrupt the worker. */
+    /** Stop the run: unblock a read-waiting guest, close sockets, release audio and interrupt the worker. */
     fun stop() {
         stopped = true
+        socketSession.closeAll()
         audioSession.release()
         stdin.cancel()
         thread?.interrupt()

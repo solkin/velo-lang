@@ -7,6 +7,7 @@ import core.Bytecode
 import core.NativeRegistry
 import core.VeloAssets
 import core.VeloBundle
+import core.VeloSocket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -321,6 +322,155 @@ class EndToEndNativesTest {
         } finally {
             velFile.delete()
             bagFile.delete()
+        }
+    }
+
+    @Test
+    fun stopUnblocksGuestBlockedOnSocketRead() {
+        java.net.ServerSocket(0).use { srv ->
+            val accepted = AtomicReference<java.net.Socket?>()
+            val serverThread = Thread {
+                runCatching {
+                    val peer = srv.accept()
+                    accepted.set(peer)
+                    Thread.sleep(5000)
+                }
+            }.apply { start() }
+
+            val sourceCode = """
+                Terminal term = new Terminal();
+                Socket sock = new Socket();
+                sock.connect("127.0.0.1", ${srv.localPort});
+                term.print("CONNECTED");
+                array[byte] buf = sock.readBytes(16);
+                term.print(buf.len().str());
+            """.trimIndent()
+            val velFile = File.createTempFile("velo-sock-stop", ".vel").apply { writeText(sourceCode) }
+            try {
+                val compiled = VeloCompiler(registry()).compile(velFile.absolutePath)
+                    ?: error("compilation failed")
+                val vbcBytes = ByteArrayOutputStream().also { baos ->
+                    DataOutputStream(baos).use { Bytecode.write(compiled, it) }
+                }.toByteArray()
+
+                val connected = CountDownLatch(1)
+                val finished = CountDownLatch(1)
+                val runErr = AtomicReference<Throwable?>()
+                val session = VeloTerminalSession(
+                    onOutput = { chunk -> if (chunk.contains("CONNECTED")) connected.countDown() },
+                    onFinished = { err, _ ->
+                        runErr.set(err)
+                        finished.countDown()
+                    },
+                )
+                session.start(vbcBytes)
+                assertTrue("socket should connect", connected.await(5, TimeUnit.SECONDS))
+
+                session.stop()
+                assertTrue("session.stop() should unblock socket read and finish", finished.await(5, TimeUnit.SECONDS))
+                assertEquals(null, runErr.get())
+            } finally {
+                velFile.delete()
+                accepted.get()?.close()
+                serverThread.join(2000)
+            }
+        }
+    }
+
+    @Test
+    fun actorOwnedOnCloseRunsBeforeSessionExitsWhileActorWasBusyOnSecondSocket() {
+        java.net.ServerSocket(0).use { srv1 ->
+            java.net.ServerSocket(0).use { srv2 ->
+                val peer2 = AtomicReference<java.net.Socket?>()
+                val sock1Closed = CountDownLatch(1)
+                val sock2Accepted = CountDownLatch(1)
+                val t1 = Thread {
+                    runCatching {
+                        srv1.accept().use { _ ->
+                            // Wait until actor is blocked reading socket 2, then close socket 1 to trigger onClose.
+                            sock2Accepted.await(5, TimeUnit.SECONDS)
+                            Thread.sleep(50)
+                        }
+                        sock1Closed.countDown()
+                    }
+                }.apply { start() }
+                val t2 = Thread {
+                    runCatching {
+                        val p = srv2.accept()
+                        peer2.set(p)
+                        sock2Accepted.countDown()
+                        // Keep actor blocked on socket 2 until after socket 1's reader has posted onClose & released its retain.
+                        sock1Closed.await(5, TimeUnit.SECONDS)
+                        Thread.sleep(150)
+                        p.outputStream.write("done\n".toByteArray(Charsets.UTF_8))
+                        p.outputStream.flush()
+                        p.close()
+                    }
+                }.apply { start() }
+
+                val sourceCode = """
+                    Terminal term = new Terminal();
+
+                    actor class NetWorker() {
+                        Socket s1 = new Socket();
+                        Socket s2 = new Socket();
+
+                        func open(func[(str) void] report) void {
+                            s1.onData(func(str chunk) void { });
+                            s1.onClose(func() void {
+                                report("ON_CLOSE_RAN");
+                            });
+                            s1.connect("127.0.0.1", ${srv1.localPort});
+                            s2.connect("127.0.0.1", ${srv2.localPort});
+                        };
+
+                        func waitSecond(func[(str) void] report) void {
+                            str reply = s2.readLine();
+                            report("S2:" + reply);
+                            s2.close();
+                        };
+                    };
+
+                    func log(str msg) void {
+                        term.println(msg);
+                    };
+
+                    actor[NetWorker] w = new NetWorker();
+                    await async w.open(log);
+                    async w.waitSecond(log);
+                """.trimIndent()
+
+                val velFile = File.createTempFile("velo-actor-onclose", ".vel").apply { writeText(sourceCode) }
+                try {
+                    val compiled = VeloCompiler(registry()).compile(velFile.absolutePath)
+                        ?: error("compilation failed")
+                    val vbcBytes = ByteArrayOutputStream().also { baos ->
+                        DataOutputStream(baos).use { Bytecode.write(compiled, it) }
+                    }.toByteArray()
+
+                    val output = StringBuilder()
+                    val finished = CountDownLatch(1)
+                    val runErr = AtomicReference<Throwable?>()
+                    val session = VeloTerminalSession(
+                        onOutput = { chunk -> synchronized(output) { output.append(chunk) } },
+                        onFinished = { err, _ ->
+                            runErr.set(err)
+                            finished.countDown()
+                        },
+                    )
+                    session.start(vbcBytes)
+                    assertTrue("session should finish cleanly", finished.await(5, TimeUnit.SECONDS))
+                    assertEquals(null, runErr.get())
+                    val text = synchronized(output) { output.toString() }
+                    assertTrue("expected S2:done in output, got: $text", text.contains("S2:done"))
+                    assertTrue("expected ON_CLOSE_RAN before session exit, got: $text", text.contains("ON_CLOSE_RAN"))
+                } finally {
+                    velFile.delete()
+                    peer2.get()?.close()
+                    t1.join(2000)
+                    t2.join(2000)
+                }
+            }
         }
     }
 }

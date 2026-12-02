@@ -6,8 +6,10 @@ import core.Bytecode
 import core.DirAssetStore
 import core.NativeRegistry
 import core.SerializedProgram
+import core.SocketSession
 import core.VeloAssets
 import core.VeloBundle
+import core.VeloSocket
 import vm.VeloRuntime
 import java.io.File
 
@@ -77,7 +79,9 @@ fun main(args: Array<String>) {
             }
         } else {
             println()
+            val socketSession = SocketSession()
             natives.register("Assets", VeloAssets::class) { VeloAssets.create(assets) }
+            natives.register("Socket", VeloSocket::class) { VeloSocket.create(socketSession) }
             try {
                 VeloRuntime(natives).run(program)
             } catch (ex: Throwable) {
@@ -86,6 +90,7 @@ fun main(args: Array<String>) {
                 System.err.println("Program failed: ${ex.message ?: ex}")
                 kotlin.system.exitProcess(1)
             } finally {
+                socketSession.closeAll()
                 CliAudioLifecycle.releaseAll()
             }
         }

@@ -17,6 +17,7 @@
 # by method name — keep the classes and every member intact.
 -keep class org.velo.android.engine.** { *; }
 -keep class core.VeloAssets { *; }
+-keep class core.VeloSocket { *; }
 
 # VeloFunction (guest callbacks passed to natives) is matched by class identity
 # in the native bridge — must survive minification under its real name.

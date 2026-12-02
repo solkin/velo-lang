@@ -84,12 +84,11 @@ n.subscribe(func(str text) void {
 })
 ```
 
-`VeloFunction` has two methods:
+`VeloFunction` has four methods:
 
-- `post(args…)` — fire-and-forget, the normal mode for events. Argument count and types are validated eagerly against the declared Velo signature (`Int`/`Long`/`Float`/`Boolean`/`Byte`/`String`, `List`, or another `VeloFunction`); a mismatch throws on the calling thread before anything is shipped.
+- `post(args…)` — fire-and-forget, the normal mode for events. Argument count and types are validated eagerly against the declared Velo signature (`Int`/`Float`/`Boolean`/`Byte`/`String`, `ByteArray`, `List`, registered `data class`, or another `VeloFunction`); a mismatch throws on the calling thread before anything is shipped.
 - `call(args…): CompletableFuture<Any?>` — same, but completion (or failure) is observable. The future resolves to the callback's return value (`null` for a `void` callback). When invoked from the owner's own thread (a native called synchronously from Velo code), the body executes **inline** — no self-deadlock.
-
-A live `VeloFunction` **pins** its owner: the program (or actor) stays serviceable for as long as the host holds the reference. Drop the reference and the owner may shut down. In CLI mode this is the program's exit condition — "main frame finished and nobody can call us any more".
+- `retain()` / `release()` — explicit event-loop pinning. A host that keeps a `VeloFunction` to fire later (such as UI listeners or `Socket.onData` / `onBytes`) calls `retain()` while active and `release()` on teardown; while anything is retained the CLI event loop stays alive even after the main frame finishes. Inline callbacks need neither.
 
 ## Errors
 

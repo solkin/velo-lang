@@ -134,7 +134,8 @@ int fileSize = fs.size("file.txt")
 
 ## Socket
 
-Class for TCP socket communication. Supports both client and server modes.
+Class for TCP and TLS socket communication. Supports client, server, synchronous,
+and event-driven (callback) modes for both UTF-8 text and raw binary protocols.
 
 ### Client
 
@@ -147,6 +148,43 @@ str reply = sock.readLine()
 
 sock.close()
 ```
+
+### TLS and Callback Push Mode
+
+```velo
+Terminal term = new Terminal()
+Socket sock = new Socket()
+sock.onData(func(str chunk) void {
+    term.print(chunk)
+})
+sock.onError(func(str err) void {
+    term.println("error: " + err)
+})
+sock.onClose(func() void {
+    term.println("closed")
+})
+sock.connectTls("example.com", 443)
+sock.write("GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+```
+
+For STARTTLS protocols (such as XMPP or IMAP), connect in plaintext first and call
+`sock.startTls("example.com")` once the server signals readiness (either in sync mode
+or directly from inside `onData` / `onBytes`). Pass `""` to reuse the host given to
+`connect()`.
+
+For binary protocols, use `writeBytes` / `readBytes` (sync) or `onBytes` (push):
+
+```velo
+Socket sock = new Socket()
+sock.onBytes(func(array[byte] chunk) void {
+    # exact raw bytes (0x00..0xFF)
+})
+sock.connect("127.0.0.1", 9876)
+```
+
+`onData` and `onBytes` are mutually exclusive on a single socket and cannot be mixed
+with synchronous `read*` calls. `setTimeout()` applies to `connect` / `connectTls` and
+blocking sync reads; idle timeouts do not drop active `onData` / `onBytes` listeners.
 
 ### Server
 
@@ -166,21 +204,28 @@ srv.close()
 
 | Method | Signature | Description |
 |---|---|---|
-| `connect` | `(str host, int port) void` | Connect to a remote host |
-| `bind` | `(int port) void` | Bind and listen on a port |
+| `connect` | `(str host, int port) void` | Connect to a remote host over plain TCP |
+| `connectTls` | `(str host, int port) void` | Connect over TLS (SNI + HTTPS hostname verification enabled) |
+| `startTls` | `(str serverName) void` | Upgrade a connected plain TCP socket to TLS (`""` reuses `connect` host) |
+| `bind` | `(int port) void` | Bind and listen on a port (`0` picks an ephemeral port) |
 | `accept` | `() Socket` | Accept an incoming connection (blocking) |
-| `write` | `(str data) void` | Send a string |
-| `writeLine` | `(str data) void` | Send a string followed by a newline |
+| `onData` | `(func[(str) void] cb) void` | Start UTF-8 text push mode (delivers decoded chunks on owner thread) |
+| `onBytes` | `(func[(array[byte]) void] cb) void` | Start raw binary push mode (delivers byte chunks on owner thread) |
+| `onClose` | `(func[() void] cb) void` | Called once when a callback-mode connection closes |
+| `onError` | `(func[(str) void] cb) void` | Called on a background I/O or callback error |
+| `write` | `(str data) void` | Send a UTF-8 string |
+| `writeLine` | `(str data) void` | Send a UTF-8 string followed by `\n` |
 | `writeBytes` | `(array[byte] data) void` | Send a byte array |
-| `readLine` | `() str` | Read a line (blocking, strips newline) |
-| `read` | `(int size) str` | Read up to `size` characters |
-| `readBytes` | `(int size) array[byte]` | Read up to `size` bytes |
+| `readLine` | `() str` | Read a UTF-8 line (blocking, strips newline) |
+| `read` | `(int size) str` | Read up to `size` UTF-8 characters |
+| `readBytes` | `(int size) array[byte]` | Read up to `size` raw bytes |
 | `available` | `() int` | Bytes available without blocking |
 | `connected` | `() bool` | Check if socket is connected |
 | `close` | `() void` | Close the socket |
 | `remoteAddress` | `() str` | Remote peer IP address |
 | `remotePort` | `() int` | Remote peer port |
-| `setTimeout` | `(int millis) void` | Set timeout for blocking operations |
+| `localPort` | `() int` | Local bound or connected port |
+| `setTimeout` | `(int millis) void` | Set timeout for `connect` and blocking sync reads (`0` disables) |
 
 ## Assets
 

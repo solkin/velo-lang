@@ -5,6 +5,7 @@ import org.velo.android.engine.ui.uiWidgetNames
 
 import core.NativeRegistry
 import core.VeloAssets
+import core.VeloSocket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -49,5 +50,14 @@ class NativeContractTest {
         assertEquals(setOf("sound", "music", "volume", "stopAll"), registry.descriptor("Audio")!!.methods.keys)
         assertEquals(setOf("play", "pause", "stop", "loop", "volume", "isPlaying", "dispose"), registry.descriptor("Sound")!!.methods.keys)
         assertEquals(setOf("width", "height", "slice", "dispose"), registry.descriptor("Bitmap")!!.methods.keys)
+        assertEquals(
+            setOf(
+                "connect", "connectTls", "startTls", "bind", "accept",
+                "onData", "onBytes", "onClose", "onError",
+                "write", "writeLine", "writeBytes", "readLine", "read", "readBytes",
+                "available", "connected", "close", "remoteAddress", "remotePort", "localPort", "setTimeout",
+            ),
+            registry.descriptor("Socket")!!.methods.keys,
+        )
     }
 }

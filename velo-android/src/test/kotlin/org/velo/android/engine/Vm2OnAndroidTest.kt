@@ -2,6 +2,7 @@ package org.velo.android.engine
 
 import compiler.VeloCompiler
 import core.NativeRegistry
+import core.VeloSocket
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

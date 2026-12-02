@@ -10,6 +10,7 @@ import core.NativeLinker
 import core.NativeRegistry
 import core.VeloAssets
 import core.VeloBundle
+import core.VeloSocket
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test

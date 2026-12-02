@@ -2,12 +2,12 @@ package integration
 
 import FileSystem
 import Http
-import Socket
 import Terminal
 import Time
 import compiler.VeloCompiler
 import core.NativeRegistry
 import core.SerializedProgram
+import core.VeloSocket
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.PrintStream
@@ -35,7 +35,7 @@ class ConformanceTest {
         .register(Time::class)
         .register(FileSystem::class)
         .register(Http::class)
-        .register(Socket::class)
+        .register("Socket", VeloSocket::class)
 
     private fun casesDir(): File {
         for (c in listOf("conformance/cases", "../conformance/cases")) {

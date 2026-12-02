@@ -27,9 +27,9 @@ val runtime = VeloRuntime(natives)         // load-time linking
 
 The same registry serves both sides; `VeloCompiler` and `VeloRuntime` also
 expose `register(...)` directly when only one of them is in the process. The
-factory overload lets a host inject per-run dependencies (such as an `AssetStore`
-or an audio session) into zero-arg natives cleanly across both the main thread
-and actors, without ThreadLocals.
+factory overload lets a host inject per-run dependencies (such as an `AssetStore`,
+a `SocketSession`, or an audio session) into zero-arg natives cleanly across both
+the main thread and actors, without ThreadLocals.
 
 Velo side — just use it:
 
@@ -68,7 +68,7 @@ its own set. A program just constructs what it needs
 | `byte` | `Byte` |
 | `str` | `String` |
 | `any` | `Any` / `Object` |
-| `array[T]` | `Array<T>` (boxed), `ByteArray`/`IntArray`/... for returns, `List<T>` |
+| `array[T]` | `Array<T>` (boxed), `ByteArray` (param/return), `IntArray`/`FloatArray`/`BooleanArray` (return), `List<T>` |
 | registered native class | the class itself |
 | `func[(args) void]` | `VeloFunction` or Kotlin `(args) -> Unit` |
 | `void` | `Unit` / `void` |
