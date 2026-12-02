@@ -133,4 +133,4 @@ One workflow (`.github/workflows/pages.yml`): regenerates the site from `site/` 
 - New VM op: add to `core/Op.kt` (pick a free opcode byte), handle it in `vm/Interpreter.kt`, `velo-vm2`, and `velo-vm3`, add read/write support in `core/Bytecode.kt`, list it in `BytecodeRoundTripTest` and `spec/velo-bytecode.yaml`. Think twice — the project goal is a *minimal* ISA; prefer expressing features in pure Velo stdlib (`velo-compiler/src/main/resources/std/`) like dict/Map does.
 - New stdlib module: put `name.vel` under `velo-compiler/src/main/resources/std/`; users get it via `import "std/name"`.
 - Changing the `.vbc` layout or opcode bytes: bump `Bytecode.VERSION_MAJOR` (or `VERSION_MINOR` for backward-compatible additions).
-- `docs/` holds the language reference (32 chapters); `site/` is the generated website (`python3 site/generate.py`).
+- `docs/` holds the language reference (32 chapters); `site/generate.py` builds the website into ignored `site/public/` (deployed automatically by `.github/workflows/pages.yml`).

@@ -40,3 +40,4 @@ bin/
 ### Local / session ###
 local.properties
 .claude/
+site/public/
