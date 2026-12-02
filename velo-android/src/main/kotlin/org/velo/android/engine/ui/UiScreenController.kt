@@ -4,14 +4,11 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ScrollView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
-import androidx.core.widget.NestedScrollView
-import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.R as M
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -159,18 +156,18 @@ class UiScreenController(private val activity: AppCompatActivity) : UiHost {
         // If the program's root ends in a bottom navigation bar, that bar spans under the system
         // navigation (Material style) and pads its own content up instead.
         //
-        // The keyboard is handled the native soft-input way: its inset is applied only to the
-        // scrollable region, so the focused field scrolls up above the keyboard while the app
-        // bar and bottom bar stay put — the screen is never compressed.
+        // The keyboard uses standard Android adjustResize semantics: the screen's bottom inset
+        // tracks max(systemBars.bottom, ime.bottom). Scrollable regions shrink cleanly while
+        // bottom-pinned inputs (chat composers, sticky action bars) stay visible above the IME.
         ViewCompat.setOnApplyWindowInsetsListener(screen) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val bottomBar = bottomBarOf(screen)
             val screenBottom = if (bottomBar != null) {
-                bottomBar.updatePadding(bottom = bars.bottom)
-                0
+                bottomBar.updatePadding(bottom = if (ime.bottom > 0) 0 else bars.bottom)
+                ime.bottom
             } else {
-                bars.bottom
+                maxOf(bars.bottom, ime.bottom)
             }
             // App bar(s) absorb the top inset themselves, so their colour reaches under the
             // status bar. A screen may hold more than one app bar (e.g. a program that swaps
@@ -179,34 +176,14 @@ class UiScreenController(private val activity: AppCompatActivity) : UiHost {
             val appBars = appBarsOf(screen)
             appBars.forEach { it.updatePadding(top = bars.top) }
             val screenTop = if (appBars.isNotEmpty()) 0 else bars.top
-            val scroller = scrollableOf(screen)
-            if (scroller != null) {
-                scroller.clipToPadding = false
-                scroller.updatePadding(bottom = ime.bottom)
-                screen.updatePadding(top = screenTop, left = bars.left, right = bars.right, bottom = screenBottom)
-            } else {
-                // No scrollable region to absorb the keyboard — keep the field visible by
-                // insetting the screen itself.
-                screen.updatePadding(
-                    top = screenTop,
-                    left = bars.left,
-                    right = bars.right,
-                    bottom = maxOf(screenBottom, ime.bottom),
-                )
-            }
+            screen.updatePadding(
+                top = screenTop,
+                left = bars.left,
+                right = bars.right,
+                bottom = screenBottom,
+            )
             insets
         }
-    }
-
-    /** The program's top app bar, if it placed one (the first AppBarLayout in the screen tree). */
-    private fun appBarOf(view: View): AppBarLayout? {
-        if (view is AppBarLayout) return view
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                appBarOf(view.getChildAt(i))?.let { return it }
-            }
-        }
-        return null
     }
 
     /** Every app bar in the tree — a screen may hold more than one (swapped bodies). */
@@ -223,16 +200,5 @@ class UiScreenController(private val activity: AppCompatActivity) : UiHost {
         val root = (screen as? ViewGroup)?.getChildAt(0) as? ViewGroup ?: return null
         val last = root.getChildAt(root.childCount - 1)
         return if (last is NavigationBarView) last else null
-    }
-
-    /** The first scrollable container in the screen tree (where the keyboard inset is applied). */
-    private fun scrollableOf(view: View): ViewGroup? {
-        if (view is NestedScrollView || view is ScrollView || view is RecyclerView) return view as ViewGroup
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                scrollableOf(view.getChildAt(i))?.let { return it }
-            }
-        }
-        return null
     }
 }

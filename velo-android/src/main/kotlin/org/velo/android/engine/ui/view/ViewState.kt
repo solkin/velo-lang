@@ -92,16 +92,17 @@ internal class ViewState {
             else -> ViewGroup.LayoutParams.WRAP_CONTENT
         }
         if (parent is LinearLayout) {
-            // Weight fills the free space along the parent's main axis (zero that
-            // dimension) and, by convention, spans the cross axis unless sized explicitly —
-            // a weighted row in a column is full width, a weighted column in a row full height.
+            // Weight fills the free space along the parent's main axis (zero that dimension).
+            // In a vertical column, stretch across the full width unless sized explicitly;
+            // in a horizontal row, keep WRAP_CONTENT height unless fillHeight() was asked for
+            // so a taller weighted child (e.g. a two-line column next to a 24dp icon) isn't
+            // clipped to its shorter sibling's height.
             if (grow > 0) {
                 if (vertical) {
                     h = 0
                     if (widthDp == null && !fillW) w = ViewGroup.LayoutParams.MATCH_PARENT
                 } else {
                     w = 0
-                    if (heightDp == null && !fillH) h = ViewGroup.LayoutParams.MATCH_PARENT
                 }
             }
             return LinearLayout.LayoutParams(w, h, grow.toFloat())

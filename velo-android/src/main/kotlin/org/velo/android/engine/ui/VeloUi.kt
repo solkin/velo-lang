@@ -5,11 +5,13 @@ import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.RadioGroup
+import android.widget.Space
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.widget.NestedScrollView
@@ -83,20 +85,23 @@ class VeloUi {
     }
 
     /** A filled Material3 button. */
-    fun button(s: String): Button = button(s, null)
+    fun button(s: String): Button = button(s, M.attr.materialButtonStyle)
 
     /** A tonal (secondary-container) Material3 button. */
-    fun tonalButton(s: String): Button = button(s, M.style.Widget_Material3_Button_TonalButton)
+    fun tonalButton(s: String): Button = build(Kind.BUTTON, ::Button) { ctx ->
+        // Material 1.12 exposes no theme attr for TonalButton, so inflate the M3 tonal style directly.
+        val btn = LayoutInflater.from(ctx).inflate(R.layout.velo_button_tonal, null) as MaterialButton
+        btn.apply { text = s } to null
+    }
 
     /** An outlined Material3 button. */
-    fun outlinedButton(s: String): Button = button(s, M.style.Widget_Material3_Button_OutlinedButton)
+    fun outlinedButton(s: String): Button = button(s, M.attr.materialButtonOutlinedStyle)
 
     /** A low-emphasis text-only Material3 button. */
-    fun textButton(s: String): Button = button(s, M.style.Widget_Material3_Button_TextButton)
+    fun textButton(s: String): Button = button(s, android.R.attr.borderlessButtonStyle)
 
-    private fun button(s: String, styleRes: Int?): Button = build(Kind.BUTTON, ::Button) { ctx ->
-        val themed = if (styleRes != null) ContextThemeWrapper(ctx, styleRes) else ctx
-        MaterialButton(themed).apply { text = s } to null
+    private fun button(s: String, styleAttr: Int): Button = build(Kind.BUTTON, ::Button) { ctx ->
+        MaterialButton(ctx, null, styleAttr).apply { text = s } to null
     }
 
     /** An outlined text input field with a floating [hint]. */
@@ -173,7 +178,12 @@ class VeloUi {
 
     /** A vertically scrolling container. */
     fun scroll(): Container = build(Kind.SCROLL, ::Container) { ctx ->
-        val sv = NestedScrollView(ctx)
+        val sv = NestedScrollView(ctx).apply {
+            // Parent containers disable clipChildren so elevated siblings keep their shadows;
+            // clip this viewport to its own bounds so scrolled content never paints over them.
+            outlineProvider = ViewOutlineProvider.BOUNDS
+            clipToOutline = true
+        }
         val inner = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             // Let an elevated child (a card, a FAB) cast its shadow into the gaps between rows
@@ -203,6 +213,9 @@ class VeloUi {
         RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx)
             adapter = VeloListAdapter()
+            // Clip scrolled rows to this viewport even when the parent has clipChildren = false.
+            outlineProvider = ViewOutlineProvider.BOUNDS
+            clipToOutline = true
         } to null
     }
 
@@ -299,7 +312,9 @@ class VeloUi {
 
     /** Empty space — give it a fixed `width`/`height` or a `weight` to push siblings apart. */
     fun spacer(): Spacer = build(Kind.SPACER, ::Spacer) { ctx ->
-        View(ctx) to null
+        // Use Space (not bare View): bare View.onMeasure returns the full AT_MOST size on
+        // WRAP_CONTENT axes, blowing up a row's height when a weighted spacer sits in it.
+        Space(ctx) to null
     }
 
     /** A radio button with [label]; place several in a [radioGroup] for single-choice selection. */
@@ -347,6 +362,8 @@ class VeloUi {
         RecyclerView(ctx).apply {
             layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
             adapter = VeloListAdapter()
+            outlineProvider = ViewOutlineProvider.BOUNDS
+            clipToOutline = true
         } to null
     }
 
