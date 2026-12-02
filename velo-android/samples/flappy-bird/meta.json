@@ -1,0 +1,6 @@
+{
+  "id": "flappy-bird",
+  "name": "Flappy Bird",
+  "description": "Pixel-art Flappy Bird with Easy/Normal/Hard & Flashlight modes, bundled sprites and retro SFX.",
+  "interactive": true
+}
