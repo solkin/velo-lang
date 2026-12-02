@@ -118,7 +118,7 @@ reg.put(<span class="st">"a"</span>, <span class="nu">100</span>)
 <h3 id="bounded-type-parameters">Bounded type parameters</h3>
 <p>By default a type parameter is opaque: you can store and pass a <code>T</code> but not call methods on it. Bounding it with an <a href="29-interfaces.html">interface</a> — <code>[T: Shape]</code> — lets the generic call that interface's methods on a <code>T</code>, and forces every type argument to satisfy the bound:</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">interface</span> <span class="ty">Shape</span> { <span class="kw">func</span> area() <span class="ty">int</span>; }
-<span class="kw">class</span> <span class="ty">Square</span>(<span class="ty">int</span> side) { <span class="kw">func</span> area() <span class="ty">int</span> { <span class="kw">return</span> side <span class="op">*</span> side; }; }
+<span class="kw">class</span> <span class="ty">Square</span>(<span class="ty">int</span> side) { <span class="kw">func</span> area() <span class="ty">int</span> { <span class="kw">return</span> side <span class="op">*</span> side } }
 
 <span class="kw">class</span> <span class="ty">Boxed</span>[<span class="ty">T</span>: <span class="ty">Shape</span>](<span class="ty">T</span> item) {
     <span class="kw">func</span> areaOf() <span class="ty">int</span> { <span class="kw">return</span> item.area(); }  <span class="cm"># allowed because T is bounded by Shape</span>

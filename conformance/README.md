@@ -2,8 +2,8 @@
 
 Language-neutral behavioural tests. Every case is a `.vel` program plus a
 `.out` file with its **exact expected stdout**. Any implementation — the shipping
-`velo-vm`, the clean-room `velo-vm2`, a future Go/C VM — must reproduce the `.out`
-byte for byte.
+`velo-vm`, the clean-room `velo-vm2`, the Android/performance `velo-vm3`, or a
+future Go/C VM — must reproduce the `.out` byte for byte.
 
 This complements [`spec/velo-bytecode.yaml`](../spec/velo-bytecode.yaml): the spec
 pins the *format*; this corpus pins the *behaviour* (overflow, truncation,
@@ -35,18 +35,18 @@ A case may start with a marker comment on line 1:
 - **Observational** (for features): the program prints results directly; the
   `.out` captures them. Parity across VMs is the guarantee.
 
-## The runner (JVM, both VMs at once)
+## The runner (JVM, all three VMs at once)
 
 `velo-cli` test `integration.ConformanceTest` compiles each case once and runs it
-on **both** `velo-vm` and `velo-vm2`, asserting each matches `.out` **and** the two
-agree with each other.
+on **all three** backends (`velo-vm`, `velo-vm2`, and `velo-vm3`), asserting each
+matches `.out` **and** they agree with each other.
 
 ```
 ./gradlew :velo-cli:test --tests "integration.ConformanceTest"
 ```
 
-Missing `.out` files are auto-generated on first run (only when both VMs agree and
-no `FAIL` appears); the run then fails asking you to review and re-run, so nothing
+Missing `.out` files are auto-generated on first run (only when all backends agree
+and no `FAIL` appears); the run then fails asking you to review and re-run, so nothing
 is ever silently blessed. To re-record a case, delete its `.out`.
 
 Non-JVM implementations run the same corpus with their own thin runner (read

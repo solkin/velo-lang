@@ -53,10 +53,11 @@ str text = bytes.str()  # "Hello"
 
 Both extensions enable roundtrip conversion: `text.bytes().str() == text`.
 
-The classes below — Terminal, Time, Http, FileSystem, Socket — are native
-classes provided by the runtime, so using them needs no `import`; the
-compiler knows their types from the registration. Just construct one. The
-examples use `term` as the conventional name for a `Terminal` instance.
+The classes below — `Terminal`, `Time`, `Http`, `FileSystem`, `Socket`,
+`Assets`, `Audio`, and `Sound` — are native classes provided by the runtime, so
+using them needs no `import`; the compiler knows their types from the
+registration. Just construct one. The examples use `term` as the conventional
+name for a `Terminal` instance.
 
 ## Terminal
 
@@ -180,6 +181,70 @@ srv.close()
 | `remoteAddress` | `() str` | Remote peer IP address |
 | `remotePort` | `() int` | Remote peer port |
 | `setTimeout` | `(int millis) void` | Set timeout for blocking operations |
+
+## Assets
+
+Read-only access to the running program's bundled assets — the `assets/`
+subtree inside a `.bag` package, or a sibling `assets/` directory when running
+unpacked `.vel`/`.vbc` files in CLI dev mode. Paths are relative POSIX paths
+(no leading `/` or `..`).
+
+```velo
+Assets assets = new Assets()
+
+if (assets.exists("levels/1.txt")) {
+    str level = assets.readText("levels/1.txt")
+    array[byte] sprite = assets.readBytes("textures/hero.png")
+    array[str] allLevels = assets.list("levels")
+}
+```
+
+### Full API Reference
+
+| Method | Signature | Description |
+|---|---|---|
+| `exists` | `(str path) bool` | Check whether an asset file exists |
+| `size` | `(str path) int` | Byte length of an asset file |
+| `list` | `(str dir) array[str]` | Sorted entry names under `dir` (`""` for root) |
+| `readText` | `(str path) str` | Read a UTF-8 text asset |
+| `readBytes` | `(str path) array[byte]` | Read raw bytes of an asset |
+
+## Audio & Sound
+
+Sound effects and background music decoded from in-memory bytes (typically read
+from `Assets`). Short effects (`audio.sound`) support overlapping polyphonic
+playback; longer tracks (`audio.music`) support pause/resume and looping.
+Desktop JVM supports WAV/AIFF/AU; Android additionally supports OGG, MP3, and
+M4A.
+
+```velo
+Assets assets = new Assets()
+Audio audio = new Audio()
+
+Sound bgm = audio.music(assets.readBytes("sounds/theme.wav")).volume(60).loop(true)
+Sound hit = audio.sound(assets.readBytes("sounds/hit.wav")).volume(90)
+
+bgm.play()
+hit.play()
+audio.volume(80)
+audio.stopAll()
+```
+
+### Full API Reference
+
+| Class | Method | Signature | Description |
+|---|---|---|---|
+| `Audio` | `sound` | `(array[byte] bytes) Sound` | Decode a short sound effect |
+| `Audio` | `music` | `(array[byte] bytes) Sound` | Decode a music track with pause/resume/loop |
+| `Audio` | `volume` | `(int percent) Audio` | Set master volume (`0..100`), fluent |
+| `Audio` | `stopAll` | `() void` | Stop all active sounds on this `Audio` handle |
+| `Sound` | `play` | `() Sound` | Play or resume playback, fluent |
+| `Sound` | `pause` | `() Sound` | Pause playback, fluent |
+| `Sound` | `stop` | `() Sound` | Stop and rewind playback, fluent |
+| `Sound` | `loop` | `(bool on) Sound` | Enable or disable looping, fluent |
+| `Sound` | `volume` | `(int percent) Sound` | Set per-sound volume (`0..100`), fluent |
+| `Sound` | `isPlaying` | `() bool` | Check whether the sound is currently playing |
+| `Sound` | `dispose` | `() void` | Stop playback and release underlying resources |
 
 ## Map
 

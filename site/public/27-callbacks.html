@@ -35,8 +35,7 @@
 <p>A <strong>callback</strong> is a fully-signed function value — <code>func[(args…) ret]</code> — that crosses an execution boundary: into another actor, or into native (JVM) host code. The closure never leaves the context that created it; what travels is a handle. Invoking the handle ships the arguments back and runs the body <strong>on the thread that owns the closure</strong>. That single rule is what makes two-way native integration safe by construction.</p>
 <h2 id="the-shape-of-a-callback">The shape of a callback</h2>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">func</span>[(<span class="ty">int</span>, <span class="ty">str</span>) <span class="kw">void</span>] cb <span class="op">=</span> <span class="kw">func</span>(<span class="ty">int</span> code, <span class="ty">str</span> message) <span class="kw">void</span> {
-    term.println(message.con(<span class="st">": "</span>).con(code.<span class="ty">str</span>()))
-    <span class="kw">void</span>
+    term.println(<span class="st">"$message: $code"</span>)
 }</code></pre></div>
 <p>Three requirements for a function type to cross a boundary:</p>
 <ol><li><strong>Full signature</strong> — argument types declared: <code>func[(int) void]</code>, <code>func[() str]</code>. The loose form <code>func[void]</code> stays legal for local higher-order code but cannot cross.</li><li><strong>Transferable arguments and return</strong> — every argument type, and the return type, must itself be transferable (see <a href="26-actors.html">Actors — What Crosses the Boundary</a>).</li><li><p><strong>Return type chooses the mode:</strong></p><ul><li><strong><code>void</code> — fire-and-forget.</strong> A notification: the body is <em>posted</em> to the owner, the invoking side gets no value and does not wait. This is what makes <code>A awaits B while B calls back into A</code> deadlock-free.</li><li><strong>non-<code>void</code> — request/response.</strong> The invoking side <strong>blocks</strong> until the owner runs the body and returns the value. Like any synchronous cross-thread call it can deadlock if the owner is itself blocked awaiting the caller, so invoke value-returning callbacks on an owner that is free to service them.</li></ul></li></ol>
@@ -45,14 +44,12 @@
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">actor</span> <span class="kw">class</span> <span class="ty">Worker</span>() {
     <span class="kw">func</span> process(<span class="ty">int</span> value, <span class="kw">func</span>[(<span class="ty">int</span>) <span class="kw">void</span>] done) <span class="kw">void</span> {
         done(value <span class="op">*</span> <span class="nu">2</span>)  <span class="cm"># posts to the owner — returns immediately</span>
-        <span class="kw">void</span>
     }
 }
 
 <span class="kw">actor</span>[<span class="ty">Worker</span>] w <span class="op">=</span> <span class="kw">new</span> <span class="ty">Worker</span>()
 <span class="kw">await</span> <span class="kw">async</span> w.process(<span class="nu">21</span>, <span class="kw">func</span>(<span class="ty">int</span> v) <span class="kw">void</span> {
-    term.println(<span class="st">"got: "</span>.con(v.<span class="ty">str</span>()))  <span class="cm"># runs on the main thread</span>
-    <span class="kw">void</span>
+    term.println(<span class="st">"got: $v"</span>)  <span class="cm"># runs on the main thread</span>
 })
 term.println(<span class="st">"main frame done"</span>)  <span class="cm"># prints AFTER "got: 42"</span></code></pre></div>
 <p>The main context is itself an actor ("actor #0"). <code>await</code> is a <em>yield point</em> (VEL-11): while the main frame is parked awaiting <code>w.process</code>, the main context keeps draining its mailbox, so the callback <code>w</code> posts during that call runs <em>before</em> <code>await</code> returns. The example prints <code>got: 42</code> first, then <code>main frame done</code>, and exits once the callback handle is dropped.</p>
@@ -61,7 +58,7 @@ term.println(<span class="st">"main frame done"</span>)  <span class="cm"># prin
 <p>A non-<code>void</code> callback hands a result back to the invoker, which blocks until the owner produces it. Here the closure is owned by an idle <code>Doubler</code> actor, so invoking it from anywhere runs it on <code>Doubler</code> and returns the value:</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">actor</span> <span class="kw">class</span> <span class="ty">Doubler</span>() {
     <span class="kw">func</span> make() <span class="kw">func</span>[(<span class="ty">int</span>) <span class="ty">int</span>] {
-        <span class="kw">return</span> <span class="kw">func</span>(<span class="ty">int</span> v) <span class="ty">int</span> { <span class="kw">return</span> v <span class="op">*</span> <span class="nu">2</span>; }
+        <span class="kw">return</span> <span class="kw">func</span>(<span class="ty">int</span> v) <span class="ty">int</span> { <span class="kw">return</span> v <span class="op">*</span> <span class="nu">2</span> }
     }
 }
 
@@ -84,8 +81,7 @@ term.println(twice(<span class="nu">21</span>).<span class="ty">str</span>())  <
 <p>Register the class on the runtime — there is no native declaration in Velo source (see <a href="15-native-classes.html">Native Classes</a>) — then just use it:</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">Notifications</span> n <span class="op">=</span> <span class="kw">new</span> <span class="ty">Notifications</span>()
 n.subscribe(<span class="kw">func</span>(<span class="ty">str</span> text) <span class="kw">void</span> {
-    term.println(<span class="st">"message: "</span>.con(text))
-    <span class="kw">void</span>
+    term.println(<span class="st">"message: $text"</span>)
 })</code></pre></div>
 <p><code>VeloFunction</code> has two methods:</p>
 <ul><li><code>post(args…)</code> — fire-and-forget, the normal mode for events. Argument count and types are validated eagerly against the declared Velo signature (<code>Int</code>/<code>Long</code>/<code>Float</code>/<code>Boolean</code>/<code>Byte</code>/<code>String</code>, <code>List</code>, or another <code>VeloFunction</code>); a mismatch throws on the calling thread before anything is shipped.</li><li><code>call(args…): CompletableFuture&lt;Any?&gt;</code> — same, but completion (or failure) is observable. The future resolves to the callback's return value (<code>null</code> for a <code>void</code> callback). When invoked from the owner's own thread (a native called synchronously from Velo code), the body executes <strong>inline</strong> — no self-deadlock.</li></ul>

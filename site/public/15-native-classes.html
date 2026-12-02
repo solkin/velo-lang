@@ -42,17 +42,21 @@
 }
 
 val natives = NativeRegistry()
-    .register(Counter::class)              // Velo name = "Counter"
-    .register("Ticker", Clock::class)      // custom Velo name
+    .register(Counter::class)                         // Velo name = "Counter"
+    .register("Ticker", Clock::class)                 // custom Velo name
+    .register("Assets", VeloAssets::class) {          // per-run factory injection
+        VeloAssets.create(assetStore)
+    }
+    .registerData(PointDto::class)                    // data class marshalled by value
 
 val compiler = VeloCompiler(natives)       // compile-time checking
 val runtime = VeloRuntime(natives)         // load-time linking</code></pre></div>
-<p>The same registry serves both sides; <code>VeloCompiler</code> and <code>VeloRuntime</code> also expose <code>register(...)</code> directly when only one of them is in the process.</p>
+<p>The same registry serves both sides; <code>VeloCompiler</code> and <code>VeloRuntime</code> also expose <code>register(...)</code> directly when only one of them is in the process. The factory overload lets a host inject per-run dependencies (such as an <code>AssetStore</code> or an audio session) into zero-arg natives cleanly across both the main thread and actors, without ThreadLocals.</p>
 <p>Velo side — just use it:</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">Counter</span> c <span class="op">=</span> <span class="kw">new</span> <span class="ty">Counter</span>(<span class="nu">10</span>)
 term.println(c.bump().<span class="ty">str</span>())  <span class="cm"># 11</span>
 term.println(c.value().<span class="ty">str</span>())  <span class="cm"># 11</span></code></pre></div>
-<p>The CLI registers <code>Terminal</code>, <code>Time</code>, <code>FileSystem</code>, <code>Http</code> and <code>Socket</code> for every program it runs; an embedding application picks its own set. A program just constructs what it needs (<code>Terminal term = new Terminal();</code>) — native classes need no <code>import</code>.</p>
+<p>The CLI registers <code>Terminal</code>, <code>Time</code>, <code>FileSystem</code>, <code>Http</code>, <code>Socket</code>, <code>Assets</code>, <code>Audio</code>, and <code>Sound</code> for every program it runs; an embedding application picks its own set. A program just constructs what it needs (<code>Terminal term = new Terminal()</code>) — native classes need no <code>import</code>.</p>
 <h2 id="how-it-works">How It Works</h2>
 <ol><li><strong>Registration</strong> stores a Velo-name → JVM-class mapping. On first use the registry introspects the class once: public declared methods, the single public constructor, signatures mapped to Velo types, <code>MethodHandle</code>s resolved. No KSP, no codegen, no per-call reflection.</li><li><strong>Compilation</strong> resolves <code>new Counter(...)</code> and <code>c.bump()</code> against that descriptor — argument counts and types are verified at compile time — and interns each used entry point into the program's <strong>native pool</strong>.</li><li><strong>Loading</strong> links the pool against the host registry (<code>.vbc</code> carries the pool by Velo names, so the same bytecode links against different host implementations). Every missing or mismatched entry is reported in one error, before execution.</li><li><strong>Calling</strong> is a direct <code>MethodHandle</code> invocation through a single <code>NativeCall</code> opcode.</li></ol>
 <h2 id="binding-rules">Binding Rules</h2>
@@ -75,8 +79,7 @@ term.printInt(<span class="nu">42</span>)</code></pre></div>
 }</code></pre></div>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="ty">Notifications</span> n <span class="op">=</span> <span class="kw">new</span> <span class="ty">Notifications</span>()
 n.subscribe(<span class="kw">func</span>(<span class="ty">str</span> text) <span class="kw">void</span> {
-    term.println(<span class="st">"message: "</span>.con(text))
-    <span class="kw">void</span>
+    term.println(<span class="st">"message: $text"</span>)
 })</code></pre></div>
 <p>The Kotlin-function form carries the full signature, so the compiler checks the Velo lambda against it. Either way the body always executes on the thread that owns the closure. See <a href="27-callbacks.html">Callbacks</a> for the whole model.</p>
 <h2 id="satisfying-interfaces">Satisfying interfaces</h2>

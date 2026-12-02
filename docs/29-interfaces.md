@@ -47,7 +47,7 @@ A type satisfies an interface when it provides **every** method, each with a mat
 ```velo
 interface Shape { func area() int; }
 
-class Dot() { func draw() int { return 0; }; }
+class Dot() { func draw() int { return 0 } }
 
 Shape s = new Dot()  # error: Dot has no `area() int` — it does not satisfy Shape
 ```
@@ -56,7 +56,7 @@ A signature that differs only in return type does **not** match:
 
 ```velo
 interface Shape { func area() int; }
-class Square(int side) { func area() str { return "no"; }; }
+class Square(int side) { func area() str { return "no" } }
 
 Shape s = new Square(2)  # error: area returns str, not int
 ```
@@ -99,7 +99,7 @@ This changes nothing at run time — dispatch is identical. What it buys you is 
 
 ```velo
 interface Shape { func area() int; func kind() str; }
-class Square(int side) : Shape { func area() int { return side * side; }; }
+class Square(int side) : Shape { func area() int { return side * side } }
 # error: Square declares it conforms to Shape but is missing kind()
 ```
 
@@ -166,8 +166,8 @@ A [generic](23-generics.md) type parameter can be **bounded** by an interface wi
 
 ```velo
 interface Shape { func area() int; }
-class Square(int side) { func area() int { return side * side; }; }
-class Rect(int w, int h) { func area() int { return w * h; }; }
+class Square(int side) { func area() int { return side * side } }
+class Rect(int w, int h) { func area() int { return w * h } }
 
 class Boxed[T: Shape](T item) {
     func areaOf() int { return item.area(); }  # `area` is available because T: Shape
@@ -177,7 +177,7 @@ Boxed[Square] a = new Boxed[Square](new Square(5))
 term.println(a.areaOf().str())  # 25
 
 # Violating the bound is rejected:
-class Dot() { func draw() int { return 0; }; }
+class Dot() { func draw() int { return 0 } }
 Boxed[Dot] bad = new Boxed[Dot](new Dot())  # error: Dot does not satisfy Shape
 ```
 

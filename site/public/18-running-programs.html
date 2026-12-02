@@ -37,13 +37,26 @@
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code>./gradlew :velo-cli:run --args="velo-cli/src/main/resources/hello.vel"
 ./gradlew :velo-cli:run --args="velo-cli/src/main/resources/primes-range.vel"</code></pre></div>
 <p><code>import</code> paths are resolved relative to the importing file; standard-library modules (<code>import "std/map"</code>) are bundled with the compiler, so they need no files next to your program.</p>
-<h2 id="compiling-to-bytecode">Compiling to Bytecode</h2>
-<p>A second argument compiles the program to a <code>.vbc</code> bytecode file instead of running it; a <code>.vbc</code> file as the first argument runs pre-compiled bytecode:</p>
+<p>If a sibling <code>assets/</code> directory sits next to the <code>.vel</code> (or <code>.vbc</code>) file, the CLI exposes it read-only through the <a href="17-standard-library.html#assets"><code>Assets</code></a> native — the same code runs unchanged once packed into a <code>.bag</code> bundle.</p>
+<h2 id="compiling-to-bytecode-vbc">Compiling to Bytecode (<code>.vbc</code>)</h2>
+<p>A second argument ending in <code>.vbc</code> compiles the program to standalone bytecode instead of running it; a <code>.vbc</code> file as the first argument runs pre-compiled bytecode:</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code>./gradlew :velo-cli:run --args="velo-cli/src/main/resources/hello.vel hello.vbc"
 ./gradlew :velo-cli:run --args="hello.vbc"</code></pre></div>
+<h2 id="packing-and-running-bundles-bag">Packing and Running Bundles (<code>.bag</code>)</h2>
+<p>A <code>.bag</code> file packages a compiled program (<code>main.vbc</code>), optional metadata (<code>meta.json</code>), and a read-only <code>assets/</code> tree into a single portable binary archive (format specification: <code>spec/velo-bag.yaml</code>).</p>
+<p>Pass a <code>.bag</code> output path to compile and pack alongside any sibling <code>meta.json</code> and <code>assets/</code>, pass a <code>.bag</code> file alone to run it, or pass two <code>.bag</code> paths to repack an existing bundle preserving its assets and metadata:</p>
+<div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code># Compile program.vel and bundle sibling meta.json + assets/
+./gradlew :velo-cli:run --args="path/to/program.vel app.bag"
+
+# Run a .bag bundle
+./gradlew :velo-cli:run --args="app.bag"
+
+# Repack an existing .bag bundle
+./gradlew :velo-cli:run --args="app.bag copy.bag"</code></pre></div>
 <h2 id="example-programs">Example Programs</h2>
-<p>The project includes many examples in <code>velo-cli/src/main/resources/</code>:</p>
+<p>The project includes CLI examples in <code>velo-cli/src/main/resources/</code>:</p>
 <ul><li><code>hello.vel</code> — Hello, World</li><li><code>fibonacci-recursive.vel</code> — Recursive Fibonacci algorithm</li><li><code>primes-range.vel</code> — Prime number search</li><li><code>lzw.vel</code> — LZW compression algorithm</li><li><code>huffman.vel</code> — Huffman compression algorithm</li><li><code>class.vel</code> — Class usage examples</li><li><code>ext.vel</code> — Extension function examples</li><li><code>http-example.vel</code> — HTTP request examples</li><li><code>filesystem-example.vel</code> — File operations examples</li></ul>
+<p>Interactive UI and game <code>.bag</code> samples live in <code>velo-android/samples/</code> (such as <code>flappy-bird</code>, <code>tanks</code>, <code>bomberman</code>, <code>catacomb</code>, <code>snake</code>, <code>tetris</code>, <code>pac-man</code>).</p>
                 <nav class="pager-row" aria-label="Chapter">
                     <a class="pager prev" href="16-modules-and-imports.html"><span class="pager-dir">← Previous</span><span class="pager-title">Modules and Imports</span></a>
                     <a class="pager next" href="19-language-features.html"><span class="pager-dir">→ Next</span><span class="pager-title">Language Features</span></a>
@@ -58,5 +71,5 @@
 </body>
 </html>
         </main>
-        <aside class="rightbar"><nav class="toc" aria-label="On this page"><span class="toc-label">On this page</span><ul><li class="lvl2"><a href="#running-from-file">Running from File</a></li><li class="lvl2"><a href="#compiling-to-bytecode">Compiling to Bytecode</a></li><li class="lvl2"><a href="#example-programs">Example Programs</a></li></ul></nav></aside>
+        <aside class="rightbar"><nav class="toc" aria-label="On this page"><span class="toc-label">On this page</span><ul><li class="lvl2"><a href="#running-from-file">Running from File</a></li><li class="lvl2"><a href="#compiling-to-bytecode-vbc">Compiling to Bytecode (.vbc)</a></li><li class="lvl2"><a href="#packing-and-running-bundles-bag">Packing and Running Bundles (.bag)</a></li><li class="lvl2"><a href="#example-programs">Example Programs</a></li></ul></nav></aside>
     </div>

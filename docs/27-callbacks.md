@@ -6,8 +6,7 @@ A **callback** is a fully-signed function value — `func[(args…) ret]` — th
 
 ```velo
 func[(int, str) void] cb = func(int code, str message) void {
-    term.println(message.con(": ").con(code.str()))
-    void
+    term.println("$message: $code")
 }
 ```
 
@@ -27,14 +26,12 @@ Violations are rejected at the point of declaration with a `not transferable` er
 actor class Worker() {
     func process(int value, func[(int) void] done) void {
         done(value * 2)  # posts to the owner — returns immediately
-        void
     }
 }
 
 actor[Worker] w = new Worker()
 await async w.process(21, func(int v) void {
-    term.println("got: ".con(v.str()))  # runs on the main thread
-    void
+    term.println("got: $v")  # runs on the main thread
 })
 term.println("main frame done")  # prints AFTER "got: 42"
 ```
@@ -50,7 +47,7 @@ A non-`void` callback hands a result back to the invoker, which blocks until the
 ```velo
 actor class Doubler() {
     func make() func[(int) int] {
-        return func(int v) int { return v * 2; }
+        return func(int v) int { return v * 2 }
     }
 }
 
@@ -83,8 +80,7 @@ Register the class on the runtime — there is no native declaration in Velo sou
 ```velo
 Notifications n = new Notifications()
 n.subscribe(func(str text) void {
-    term.println("message: ".con(text))
-    void
+    term.println("message: $text")
 })
 ```
 

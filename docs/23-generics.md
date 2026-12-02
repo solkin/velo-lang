@@ -122,7 +122,7 @@ By default a type parameter is opaque: you can store and pass a `T` but not call
 
 ```velo
 interface Shape { func area() int; }
-class Square(int side) { func area() int { return side * side; }; }
+class Square(int side) { func area() int { return side * side } }
 
 class Boxed[T: Shape](T item) {
     func areaOf() int { return item.area(); }  # allowed because T is bounded by Shape

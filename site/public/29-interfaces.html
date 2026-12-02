@@ -65,12 +65,12 @@ term.println(s.area().<span class="ty">str</span>())  <span class="cm"># 15</spa
 <p>A type satisfies an interface when it provides <strong>every</strong> method, each with a matching signature: the same name, the same parameter types in the same order, and the same return type. Matching is exact — there is no implicit conversion or variance on parameters.</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">interface</span> <span class="ty">Shape</span> { <span class="kw">func</span> area() <span class="ty">int</span>; }
 
-<span class="kw">class</span> <span class="ty">Dot</span>() { <span class="kw">func</span> draw() <span class="ty">int</span> { <span class="kw">return</span> <span class="nu">0</span>; }; }
+<span class="kw">class</span> <span class="ty">Dot</span>() { <span class="kw">func</span> draw() <span class="ty">int</span> { <span class="kw">return</span> <span class="nu">0</span> } }
 
 <span class="ty">Shape</span> s <span class="op">=</span> <span class="kw">new</span> <span class="ty">Dot</span>()  <span class="cm"># error: Dot has no `area() int` — it does not satisfy Shape</span></code></pre></div>
 <p>A signature that differs only in return type does <strong>not</strong> match:</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">interface</span> <span class="ty">Shape</span> { <span class="kw">func</span> area() <span class="ty">int</span>; }
-<span class="kw">class</span> <span class="ty">Square</span>(<span class="ty">int</span> side) { <span class="kw">func</span> area() <span class="ty">str</span> { <span class="kw">return</span> <span class="st">"no"</span>; }; }
+<span class="kw">class</span> <span class="ty">Square</span>(<span class="ty">int</span> side) { <span class="kw">func</span> area() <span class="ty">str</span> { <span class="kw">return</span> <span class="st">"no"</span> } }
 
 <span class="ty">Shape</span> s <span class="op">=</span> <span class="kw">new</span> <span class="ty">Square</span>(<span class="nu">2</span>)  <span class="cm"># error: area returns str, not int</span></code></pre></div>
 <blockquote><p><strong>Declare an interface before the types that satisfy it.</strong> A class is matched against the interfaces in scope when it is compiled, so keep the <code>interface</code> ahead of the classes — and the assignments — that rely on it.</p></blockquote>
@@ -97,7 +97,7 @@ term.println(s.kind())  <span class="cm"># error: kind() is not part of Shape</s
 }</code></pre></div>
 <p>This changes nothing at run time — dispatch is identical. What it buys you is <strong>intent and early errors</strong>: if <code>Square</code> is missing or mistypes a method, the error surfaces at the class declaration (naming the missing methods) instead of at the first place you try to use it as a <code>Shape</code>. A class may conform to several interfaces, comma-separated: <code>class Square(int side) : Shape, Drawable { ... }</code>.</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">interface</span> <span class="ty">Shape</span> { <span class="kw">func</span> area() <span class="ty">int</span>; <span class="kw">func</span> kind() <span class="ty">str</span>; }
-<span class="kw">class</span> <span class="ty">Square</span>(<span class="ty">int</span> side) : <span class="ty">Shape</span> { <span class="kw">func</span> area() <span class="ty">int</span> { <span class="kw">return</span> side <span class="op">*</span> side; }; }
+<span class="kw">class</span> <span class="ty">Square</span>(<span class="ty">int</span> side) : <span class="ty">Shape</span> { <span class="kw">func</span> area() <span class="ty">int</span> { <span class="kw">return</span> side <span class="op">*</span> side } }
 <span class="cm"># error: Square declares it conforms to Shape but is missing kind()</span></code></pre></div>
 <h2 id="interfaces-as-values">Interfaces as values</h2>
 <p>An interface is an ordinary type: use it for variables, parameters, return types and array elements. Every call through it dispatches to the element's concrete class.</p>
@@ -144,8 +144,8 @@ term.println(b.grow().grow().value().<span class="ty">str</span>())  <span class
 <h2 id="bounded-generics">Bounded generics</h2>
 <p>A <a href="23-generics.html">generic</a> type parameter can be <strong>bounded</strong> by an interface with <code>[T: Interface]</code>. Inside the generic, you may call the bound's methods on a <code>T</code>; at instantiation, the type argument must satisfy the bound. The bound <strong>must be an interface</strong> — only a structural contract can be checked without runtime type information.</p>
 <div class="code-wrap"><button class="copy" type="button" aria-label="Copy">Copy</button><pre class="code"><code><span class="kw">interface</span> <span class="ty">Shape</span> { <span class="kw">func</span> area() <span class="ty">int</span>; }
-<span class="kw">class</span> <span class="ty">Square</span>(<span class="ty">int</span> side) { <span class="kw">func</span> area() <span class="ty">int</span> { <span class="kw">return</span> side <span class="op">*</span> side; }; }
-<span class="kw">class</span> <span class="ty">Rect</span>(<span class="ty">int</span> w, <span class="ty">int</span> h) { <span class="kw">func</span> area() <span class="ty">int</span> { <span class="kw">return</span> w <span class="op">*</span> h; }; }
+<span class="kw">class</span> <span class="ty">Square</span>(<span class="ty">int</span> side) { <span class="kw">func</span> area() <span class="ty">int</span> { <span class="kw">return</span> side <span class="op">*</span> side } }
+<span class="kw">class</span> <span class="ty">Rect</span>(<span class="ty">int</span> w, <span class="ty">int</span> h) { <span class="kw">func</span> area() <span class="ty">int</span> { <span class="kw">return</span> w <span class="op">*</span> h } }
 
 <span class="kw">class</span> <span class="ty">Boxed</span>[<span class="ty">T</span>: <span class="ty">Shape</span>](<span class="ty">T</span> item) {
     <span class="kw">func</span> areaOf() <span class="ty">int</span> { <span class="kw">return</span> item.area(); }  <span class="cm"># `area` is available because T: Shape</span>
@@ -155,7 +155,7 @@ term.println(b.grow().grow().value().<span class="ty">str</span>())  <span class
 term.println(a.areaOf().<span class="ty">str</span>())  <span class="cm"># 25</span>
 
 <span class="cm"># Violating the bound is rejected:</span>
-<span class="kw">class</span> <span class="ty">Dot</span>() { <span class="kw">func</span> draw() <span class="ty">int</span> { <span class="kw">return</span> <span class="nu">0</span>; }; }
+<span class="kw">class</span> <span class="ty">Dot</span>() { <span class="kw">func</span> draw() <span class="ty">int</span> { <span class="kw">return</span> <span class="nu">0</span> } }
 <span class="ty">Boxed</span>[<span class="ty">Dot</span>] bad <span class="op">=</span> <span class="kw">new</span> <span class="ty">Boxed</span>[<span class="ty">Dot</span>](<span class="kw">new</span> <span class="ty">Dot</span>())  <span class="cm"># error: Dot does not satisfy Shape</span></code></pre></div>
 <h2 id="native-classes-satisfy-interfaces-too">Native classes satisfy interfaces too</h2>
 <p>This is where structural typing pays off most. A registered <a href="15-native-classes.html">native class</a> — a host (JVM) object exposed to Velo — satisfies a Velo interface <strong>structurally</strong>, with no annotation, wrapper or change on the host side. If the host class has methods with the right names and signatures, it <em>is</em> a <code>Shape</code>:</p>

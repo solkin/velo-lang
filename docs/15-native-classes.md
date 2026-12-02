@@ -14,15 +14,22 @@ class Counter(start: Int) {
 }
 
 val natives = NativeRegistry()
-    .register(Counter::class)              // Velo name = "Counter"
-    .register("Ticker", Clock::class)      // custom Velo name
+    .register(Counter::class)                         // Velo name = "Counter"
+    .register("Ticker", Clock::class)                 // custom Velo name
+    .register("Assets", VeloAssets::class) {          // per-run factory injection
+        VeloAssets.create(assetStore)
+    }
+    .registerData(PointDto::class)                    // data class marshalled by value
 
 val compiler = VeloCompiler(natives)       // compile-time checking
 val runtime = VeloRuntime(natives)         // load-time linking
 ```
 
 The same registry serves both sides; `VeloCompiler` and `VeloRuntime` also
-expose `register(...)` directly when only one of them is in the process.
+expose `register(...)` directly when only one of them is in the process. The
+factory overload lets a host inject per-run dependencies (such as an `AssetStore`
+or an audio session) into zero-arg natives cleanly across both the main thread
+and actors, without ThreadLocals.
 
 Velo side — just use it:
 
@@ -32,10 +39,10 @@ term.println(c.bump().str())  # 11
 term.println(c.value().str())  # 11
 ```
 
-The CLI registers `Terminal`, `Time`, `FileSystem`, `Http` and `Socket` for
-every program it runs; an embedding application picks its own set. A program
-just constructs what it needs (`Terminal term = new Terminal();`) — native
-classes need no `import`.
+The CLI registers `Terminal`, `Time`, `FileSystem`, `Http`, `Socket`, `Assets`,
+`Audio`, and `Sound` for every program it runs; an embedding application picks
+its own set. A program just constructs what it needs
+(`Terminal term = new Terminal()`) — native classes need no `import`.
 
 ## How It Works
 
@@ -99,8 +106,7 @@ class Notifications {
 ```velo
 Notifications n = new Notifications()
 n.subscribe(func(str text) void {
-    term.println("message: ".con(text))
-    void
+    term.println("message: $text")
 })
 ```
 
