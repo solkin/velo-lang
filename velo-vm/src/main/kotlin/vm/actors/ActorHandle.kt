@@ -251,12 +251,20 @@ class ActorHandle private constructor(
                     ?: error("Callback frame ${req.func.frameNum} not found")
             },
             deliver = { result ->
-                response?.resolve(ActorResponse.Returned(StructuredClone.encode(result, ctx)))
+                try {
+                    response?.resolve(ActorResponse.Returned(StructuredClone.encode(result, ctx)))
+                } finally {
+                    req.onDone?.invoke()
+                }
             },
             fail = { ex ->
-                unwindStack()
-                if (response != null) response.resolve(ActorResponse.Failure(ex.message ?: ex.toString()))
-                else runtime.raiseFatal(ex)
+                try {
+                    unwindStack()
+                    if (response != null) response.resolve(ActorResponse.Failure(ex.message ?: ex.toString()))
+                    else runtime.raiseFatal(ex)
+                } finally {
+                    req.onDone?.invoke()
+                }
             },
         )
     }
@@ -463,8 +471,12 @@ class ActorHandle private constructor(
      * and by [VeloFunction.post]. Failures are program-fatal — see
      * [handleInvoke].
      */
-    fun postInvoke(func: FuncRecord, args: List<ActorValue>) {
-        post(ActorRequest.InvokeFunc(func, args, response = null))
+    fun postInvoke(func: FuncRecord, args: List<ActorValue>, onDone: (() -> Unit)? = null) {
+        if (shuttingDown) {
+            onDone?.invoke()
+            return
+        }
+        post(ActorRequest.InvokeFunc(func, args, response = null, onDone = onDone))
     }
 
     /**

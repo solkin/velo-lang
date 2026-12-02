@@ -43,7 +43,14 @@ class VeloFunctionImpl internal constructor(
     }
 
     override fun post(vararg args: Any?) {
-        handle.postInvoke(func, encodeArgs(args))
+        val encoded = encodeArgs(args)
+        handle.retainHostCallback()
+        try {
+            handle.postInvoke(func, encoded, onDone = { handle.releaseHostCallback() })
+        } catch (t: Throwable) {
+            handle.releaseHostCallback()
+            throw t
+        }
     }
 
     override fun call(vararg args: Any?): CompletableFuture<Any?> {
@@ -91,6 +98,10 @@ class VeloFunctionImpl internal constructor(
         }
         is Long -> throw IllegalArgumentException("Callback $where: Velo int is 32-bit — pass Int, not Long")
         is Double -> throw IllegalArgumentException("Callback $where: Velo float is 32-bit — pass Float, not Double")
+        is ByteArray -> {
+            val elementType = (expected as? VmType.Array)?.elementType
+            ActorValue.Array(value.map { encodeHost(it, elementType, where) })
+        }
         is List<*> -> {
             val elementType = (expected as? VmType.Array)?.elementType
             ActorValue.Array(value.map { encodeHost(it, elementType, where) })

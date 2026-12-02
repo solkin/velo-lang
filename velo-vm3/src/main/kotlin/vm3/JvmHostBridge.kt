@@ -266,18 +266,36 @@ internal class JvmHostBridge(
 
         override fun post(vararg args: Any?) {
             if (engine.stopped.get()) return
-            fn.owner.submit(Runnable {
-                try {
-                    val decoded = bridge.decodeCallbackArgs(args, signature, fn.owner)
-                    val fiber = Fiber(engine, fn.owner, canSuspend = true) { _, err ->
-                        if (err != null) engine.fail(err)
+            // Pin the engine until the posted callback finishes executing on fn.owner so
+            // dropping the host's own retain() immediately after post() cannot tear down
+            // the VM while a pooled actor still has this callback queued.
+            engine.retainPin()
+            try {
+                fn.owner.submit(Runnable {
+                    var handedToFiber = false
+                    try {
+                        if (engine.stopped.get()) return@Runnable
+                        val decoded = bridge.decodeCallbackArgs(args, signature, fn.owner)
+                        val fiber = Fiber(engine, fn.owner, canSuspend = true) { _, err ->
+                            try {
+                                if (err != null) engine.fail(err)
+                            } finally {
+                                engine.releasePin()
+                            }
+                        }
+                        fiber.seed(fn.spec, fn.captured, decoded)
+                        handedToFiber = true
+                        engine.drive(fiber)
+                    } catch (t: Throwable) {
+                        engine.fail(t)
+                    } finally {
+                        if (!handedToFiber) engine.releasePin()
                     }
-                    fiber.seed(fn.spec, fn.captured, decoded)
-                    engine.drive(fiber)
-                } catch (t: Throwable) {
-                    engine.fail(t)
-                }
-            })
+                })
+            } catch (t: Throwable) {
+                engine.releasePin()
+                throw t
+            }
         }
 
         override fun call(vararg args: Any?): CompletableFuture<Any?> {

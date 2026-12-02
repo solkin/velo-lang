@@ -86,6 +86,7 @@ sealed class ActorRequest {
         val func: vm.records.FuncRecord,
         val args: List<ActorValue>,
         val response: Promise<ActorResponse>?,
+        val onDone: (() -> Unit)? = null,
     ) : ActorRequest()
 
     /**

@@ -818,11 +818,17 @@ class Interpreter(
                 runSync(fn, velo, owner)
             } else {
                 if (trackRoots) pendingRoots.addAll(velo)
-                owner.dispatcher.execute {
-                    val msg = newFiber(owner) { _, _ -> }
-                    seed(msg, fn, velo)
-                    if (trackRoots) pendingRoots.removeAll(velo.toSet())
-                    drive(msg)
+                retainInc()
+                try {
+                    owner.dispatcher.execute {
+                        val msg = newFiber(owner) { _, _ -> retainDec() }
+                        seed(msg, fn, velo)
+                        if (trackRoots) pendingRoots.removeAll(velo.toSet())
+                        drive(msg)
+                    }
+                } catch (t: Throwable) {
+                    retainDec()
+                    throw t
                 }
             }
         }

@@ -13,8 +13,8 @@ import java.util.concurrent.CompletableFuture
  * runs on the owner's thread (for the main context that is the host's
  * chosen main/UI dispatcher).
  *
- * Supported argument types: Int, Float, Boolean, Byte, String, List, Map,
- * and other VeloFunction handles. Arguments are validated against the
+ * Supported argument types: Int, Float, Boolean, Byte, String, ByteArray, List,
+ * registered data classes, and other VeloFunction handles. Arguments are validated against the
  * function's declared Velo signature when it is known.
  *
  * Lifetime: a host that retains the handle to invoke it *later* must [retain]
