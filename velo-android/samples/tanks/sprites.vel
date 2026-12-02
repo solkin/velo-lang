@@ -8,255 +8,174 @@
 #   - Effects & HUD: shield (2), create (10), destroy tank/eagle (7), destroy bullet (5),
 #     boat P1, eagle, flag, bullet (4 dirs), left enemy icon, stage flag, TANKS logo.
 
+func clampRange(int v, int lo, int hi) int {
+    if (v < lo) { return lo }
+    if (v > hi) { return hi }
+    return v
+}
+
 class SpriteBank(Ui ui, Assets assets) {
-    Bitmap sheet = ui.bitmap(assets.readBytes("textures/texture.png"));
+    Bitmap sheet = ui.bitmap(assets.readBytes("textures/texture.png"))
 
-    array[Bitmap] enemy = new array[Bitmap](160);
-    array[Bitmap] player = new array[Bitmap](32);
-    array[Bitmap] brick = new array[Bitmap](9);
-    array[Bitmap] water = new array[Bitmap](2);
-    array[Bitmap] bonus = new array[Bitmap](8);
-    array[Bitmap] shield = new array[Bitmap](2);
-    array[Bitmap] create = new array[Bitmap](10);
-    array[Bitmap] destroyTank = new array[Bitmap](7);
-    array[Bitmap] destroyBullet = new array[Bitmap](5);
-    array[Bitmap] bullet = new array[Bitmap](4);
+    array[Bitmap] enemy = new array[Bitmap](160)
+    array[Bitmap] player = new array[Bitmap](32)
+    array[Bitmap] brick = new array[Bitmap](9)
+    array[Bitmap] water = new array[Bitmap](2)
+    array[Bitmap] bonus = new array[Bitmap](8)
+    array[Bitmap] shield = new array[Bitmap](2)
+    array[Bitmap] create = new array[Bitmap](10)
+    array[Bitmap] destroyTank = new array[Bitmap](7)
+    array[Bitmap] destroyBullet = new array[Bitmap](5)
+    array[Bitmap] bullet = new array[Bitmap](4)
 
-    Bitmap stone = sheet.slice(928, 144, 16, 16);
-    Bitmap bush = sheet.slice(928, 192, 16, 16);
-    Bitmap ice = sheet.slice(928, 208, 16, 16);
-    Bitmap boatP1 = sheet.slice(944, 96, 32, 32);
-    Bitmap eagle = sheet.slice(944, 0, 32, 32);
-    Bitmap flag = sheet.slice(944, 32, 32, 32);
-    Bitmap leftEnemy = sheet.slice(944, 144, 16, 16);
-    Bitmap stageStatus = sheet.slice(976, 64, 32, 32);
-    Bitmap logo = sheet.slice(0, 260, 406, 72);
+    Bitmap stone = sheet.slice(928, 144, 16, 16)
+    Bitmap bush = sheet.slice(928, 192, 16, 16)
+    Bitmap ice = sheet.slice(928, 208, 16, 16)
+    Bitmap boatP1 = sheet.slice(944, 96, 32, 32)
+    Bitmap eagle = sheet.slice(944, 0, 32, 32)
+    Bitmap flag = sheet.slice(944, 32, 32, 32)
+    Bitmap leftEnemy = sheet.slice(944, 144, 16, 16)
+    Bitmap stageStatus = sheet.slice(976, 64, 32, 32)
+    Bitmap logo = sheet.slice(0, 260, 406, 72)
 
     func init() void {
         # Enemy tanks: index = ((kind * 5 + variant) * 4 + dir) * 2 + frame
         # variant 0 = red bonus (cols 0..3), 1..4 = armor 1..4 (cols 4..19)
-        int kind = 0;
-        while (kind < 4) {
-            int variant = 0;
-            while (variant < 5) {
-                int dir = 0;
-                while (dir < 4) {
-                    int frame = 0;
-                    while (frame < 2) {
-                        int idx = ((kind * 5 + variant) * 4 + dir) * 2 + frame;
-                        int sx = (variant * 4 + dir) * 32;
-                        int sy = kind * 64 + frame * 32;
-                        enemy[idx] = sheet.slice(sx, sy, 32, 32);
-                        frame = frame + 1;
-                    };
-                    dir = dir + 1;
-                };
-                variant = variant + 1;
-            };
-            kind = kind + 1;
-        };
+        for kind in 0..4 {
+            for variant in 0..5 {
+                for dir in 0..4 {
+                    for frame in 0..2 {
+                        let idx = ((kind * 5 + variant) * 4 + dir) * 2 + frame
+                        let sx = (variant * 4 + dir) * 32
+                        let sy = kind * 64 + frame * 32
+                        enemy[idx] = sheet.slice(sx, sy, 32, 32)
+                    }
+                }
+            }
+        }
 
         # Player 1: index = (tier * 4 + dir) * 2 + frame
-        int tier = 0;
-        while (tier < 4) {
-            int dir = 0;
-            while (dir < 4) {
-                int frame = 0;
-                while (frame < 2) {
-                    int idx = (tier * 4 + dir) * 2 + frame;
-                    player[idx] = sheet.slice(640 + dir * 32, (tier * 2 + frame) * 32, 32, 32);
-                    frame = frame + 1;
-                };
-                dir = dir + 1;
-            };
-            tier = tier + 1;
-        };
+        for tier in 0..4 {
+            for dir in 0..4 {
+                for frame in 0..2 {
+                    let idx = (tier * 4 + dir) * 2 + frame
+                    player[idx] = sheet.slice(640 + dir * 32, (tier * 2 + frame) * 32, 32, 32)
+                }
+            }
+        }
 
-        # Brick damage states 0..8
-        int i = 0;
-        while (i < 9) {
-            brick[i] = sheet.slice(928, i * 16, 16, 16);
-            i = i + 1;
-        };
-
-        water[0] = sheet.slice(928, 160, 16, 16);
-        water[1] = sheet.slice(928, 176, 16, 16);
-
-        # 8 power-up bonuses
-        i = 0;
-        while (i < 8) {
-            bonus[i] = sheet.slice(896, i * 32, 32, 32);
-            i = i + 1;
-        };
-
-        shield[0] = sheet.slice(976, 0, 32, 32);
-        shield[1] = sheet.slice(976, 32, 32, 32);
-
-        i = 0;
-        while (i < 10) {
-            create[i] = sheet.slice(1008, i * 32, 32, 32);
-            i = i + 1;
-        };
-
-        i = 0;
-        while (i < 7) {
-            destroyTank[i] = sheet.slice(1040, i * 64, 64, 64);
-            i = i + 1;
-        };
-
-        i = 0;
-        while (i < 5) {
-            destroyBullet[i] = sheet.slice(1108, i * 32, 32, 32);
-            i = i + 1;
-        };
-
-        i = 0;
-        while (i < 4) {
-            bullet[i] = sheet.slice(944 + i * 8, 128, 8, 8);
-            i = i + 1;
-        };
-        void
-    };
+        for i in 0..9  { brick[i] = sheet.slice(928, i * 16, 16, 16) }
+        for i in 0..2  { water[i] = sheet.slice(928, 160 + i * 16, 16, 16) }
+        for i in 0..8  { bonus[i] = sheet.slice(896, i * 32, 32, 32) }
+        for i in 0..2  { shield[i] = sheet.slice(976, i * 32, 32, 32) }
+        for i in 0..10 { create[i] = sheet.slice(1008, i * 32, 32, 32) }
+        for i in 0..7  { destroyTank[i] = sheet.slice(1040, i * 64, 64, 64) }
+        for i in 0..5  { destroyBullet[i] = sheet.slice(1108, i * 32, 32, 32) }
+        for i in 0..4  { bullet[i] = sheet.slice(944 + i * 8, 128, 8, 8) }
+    }
 
     func enemySprite(int kind, int armor, bool isBonus, int dir, int frame) Bitmap {
-        int variant = armor;
-        if (isBonus) { variant = 0; };
-        if (variant < 0) { variant = 0; };
-        if (variant > 4) { variant = 4; };
-        return enemy[((kind * 5 + variant) * 4 + dir) * 2 + (frame % 2)];
-    };
+        let variant = if isBonus then 0 else clampRange(armor, 0, 4)
+        return enemy[((kind * 5 + variant) * 4 + dir) * 2 + (frame % 2)]
+    }
 
     func playerSprite(int tier, int dir, int frame) Bitmap {
-        int t = tier;
-        if (t < 0) { t = 0; };
-        if (t > 3) { t = 3; };
-        return player[(t * 4 + dir) * 2 + (frame % 2)];
-    };
-};
+        let t = clampRange(tier, 0, 3)
+        return player[(t * 4 + dir) * 2 + (frame % 2)]
+    }
+}
 
 # Sound IDs matching `soundconfig.h`
-int SND_STAGE_START = 0;
-int SND_PAUSE = 1;
-int SND_GAME_OVER = 2;
-int SND_BONUS_APPEARED = 3;
-int SND_BONUS_OBTAINED = 4;
-int SND_HIT_BRICK = 5;
-int SND_HIT_BOUNDARY = 6;
-int SND_HIT_STONE = 7;
-int SND_HIT_BULLET = 8;
-int SND_EAGLE_DESTROYED = 9;
-int SND_ENEMY_DESTROYED = 10;
-int SND_ENEMY_HIT = 11;
-int SND_HIGHSCORE = 12;
-int SND_MENU_SELECT = 13;
-int SND_PLAYER_DESTROYED = 14;
-int SND_PLAYER_FIRED = 15;
-int SND_PLAYER_HIT = 16;
-int SND_PLAYER_LIFE_UP = 17;
-int SND_PLAYER_RESPAWN = 18;
-int SND_SCORE_TICK = 19;
+let SND_STAGE_START = 0
+let SND_PAUSE = 1
+let SND_GAME_OVER = 2
+let SND_BONUS_APPEARED = 3
+let SND_BONUS_OBTAINED = 4
+let SND_HIT_BRICK = 5
+let SND_HIT_BOUNDARY = 6
+let SND_HIT_STONE = 7
+let SND_HIT_BULLET = 8
+let SND_EAGLE_DESTROYED = 9
+let SND_ENEMY_DESTROYED = 10
+let SND_ENEMY_HIT = 11
+let SND_HIGHSCORE = 12
+let SND_MENU_SELECT = 13
+let SND_PLAYER_DESTROYED = 14
+let SND_PLAYER_FIRED = 15
+let SND_PLAYER_HIT = 16
+let SND_PLAYER_LIFE_UP = 17
+let SND_PLAYER_RESPAWN = 18
+let SND_SCORE_TICK = 19
 
 # Engine loop states
-int ENG_SILENT = 0;
-int ENG_IDLE = 1;
-int ENG_MOVING = 2;
+let ENG_SILENT = 0
+let ENG_IDLE = 1
+let ENG_MOVING = 2
 
 class SoundBank(Audio audio, Assets assets) {
-    bool enabled = true;
-    int engineMode = 0;
+    bool enabled = true
+    int engineMode = ENG_SILENT
 
-    Sound mStageStart = audio.music(assets.readBytes("sounds/stage_start_up.ogg")).volume(100);
-    Sound mGameOver = audio.music(assets.readBytes("sounds/game_over.ogg")).volume(100);
-    Sound mHighScore = audio.music(assets.readBytes("sounds/highscore_beaten.ogg")).volume(100);
+    array[Sound] sfx = new array[Sound]{
+        audio.music(assets.readBytes("sounds/stage_start_up.ogg")).volume(100),         # 0  STAGE_START
+        audio.sound(assets.readBytes("sounds/pause.ogg")).volume(100),                  # 1  PAUSE
+        audio.music(assets.readBytes("sounds/game_over.ogg")).volume(100),              # 2  GAME_OVER
+        audio.sound(assets.readBytes("sounds/bonus_appeared.ogg")).volume(90),          # 3  BONUS_APPEARED
+        audio.sound(assets.readBytes("sounds/bonus_obtained.ogg")).volume(90),          # 4  BONUS_OBTAINED
+        audio.sound(assets.readBytes("sounds/bullet_hit_brick.ogg")).volume(40),        # 5  HIT_BRICK
+        audio.sound(assets.readBytes("sounds/bullet_hit_map_boundaries.ogg")).volume(40), # 6 HIT_BOUNDARY
+        audio.sound(assets.readBytes("sounds/bullet_hit_stone.ogg")).volume(100),       # 7  HIT_STONE
+        audio.sound(assets.readBytes("sounds/bullet_hit_bullet.ogg")).volume(40),       # 8  HIT_BULLET
+        audio.sound(assets.readBytes("sounds/eagle_destroyed.ogg")).volume(70),         # 9  EAGLE_DESTROYED
+        audio.sound(assets.readBytes("sounds/enemy_destroyed.ogg")).volume(100),        # 10 ENEMY_DESTROYED
+        audio.sound(assets.readBytes("sounds/enemy_hit.ogg")).volume(70),               # 11 ENEMY_HIT
+        audio.music(assets.readBytes("sounds/highscore_beaten.ogg")).volume(100),       # 12 HIGHSCORE
+        audio.sound(assets.readBytes("sounds/menu_item_selected.ogg")).volume(70),      # 13 MENU_SELECT
+        audio.sound(assets.readBytes("sounds/player_destroyed.ogg")).volume(60),        # 14 PLAYER_DESTROYED
+        audio.sound(assets.readBytes("sounds/player_fired.ogg")).volume(60),            # 15 PLAYER_FIRED
+        audio.sound(assets.readBytes("sounds/player_hit.ogg")).volume(100),             # 16 PLAYER_HIT
+        audio.sound(assets.readBytes("sounds/player_life_up.ogg")).volume(100),         # 17 PLAYER_LIFE_UP
+        audio.sound(assets.readBytes("sounds/player_respawn.ogg")).volume(100),         # 18 PLAYER_RESPAWN
+        audio.sound(assets.readBytes("sounds/score_point_counted.ogg")).volume(80)      # 19 SCORE_TICK
+    }
 
-    Sound sPause = audio.sound(assets.readBytes("sounds/pause.ogg")).volume(100);
-    Sound sBonusAppear = audio.sound(assets.readBytes("sounds/bonus_appeared.ogg")).volume(90);
-    Sound sBonusObtain = audio.sound(assets.readBytes("sounds/bonus_obtained.ogg")).volume(90);
-    Sound sHitBrick = audio.sound(assets.readBytes("sounds/bullet_hit_brick.ogg")).volume(40);
-    Sound sHitBound = audio.sound(assets.readBytes("sounds/bullet_hit_map_boundaries.ogg")).volume(40);
-    Sound sHitStone = audio.sound(assets.readBytes("sounds/bullet_hit_stone.ogg")).volume(100);
-    Sound sHitBullet = audio.sound(assets.readBytes("sounds/bullet_hit_bullet.ogg")).volume(40);
-    Sound sEagleDead = audio.sound(assets.readBytes("sounds/eagle_destroyed.ogg")).volume(70);
-    Sound sEnemyDead = audio.sound(assets.readBytes("sounds/enemy_destroyed.ogg")).volume(100);
-    Sound sEnemyHit = audio.sound(assets.readBytes("sounds/enemy_hit.ogg")).volume(70);
-    Sound sMenu = audio.sound(assets.readBytes("sounds/menu_item_selected.ogg")).volume(70);
-    Sound sPlayerDead = audio.sound(assets.readBytes("sounds/player_destroyed.ogg")).volume(60);
-    Sound sPlayerFire = audio.sound(assets.readBytes("sounds/player_fired.ogg")).volume(60);
-    Sound sPlayerHit = audio.sound(assets.readBytes("sounds/player_hit.ogg")).volume(100);
-    Sound sLifeUp = audio.sound(assets.readBytes("sounds/player_life_up.ogg")).volume(100);
-    Sound sRespawn = audio.sound(assets.readBytes("sounds/player_respawn.ogg")).volume(100);
-    Sound sScoreTick = audio.sound(assets.readBytes("sounds/score_point_counted.ogg")).volume(80);
-
-    Sound sIdle = audio.sound(assets.readBytes("sounds/player_idle.ogg")).volume(35).loop(true);
-    Sound sMoving = audio.sound(assets.readBytes("sounds/player_moving.ogg")).volume(40).loop(true);
+    Sound sIdle = audio.sound(assets.readBytes("sounds/player_idle.ogg")).volume(35).loop(true)
+    Sound sMoving = audio.sound(assets.readBytes("sounds/player_moving.ogg")).volume(40).loop(true)
 
     func stopAll() void {
-        engineMode = ENG_SILENT;
-        audio.stopAll();
-        void
-    };
+        engineMode = ENG_SILENT
+        audio.stopAll()
+    }
 
     func setEnabled(bool on) void {
-        enabled = on;
-        if (!on) {
-            stopAll();
-        };
-        void
-    };
+        enabled = on
+        if (!on) { stopAll() }
+    }
 
     func setEngine(int mode) void {
         if (!enabled) {
             if (engineMode != ENG_SILENT) {
-                sIdle.stop();
-                sMoving.stop();
-                engineMode = ENG_SILENT;
-            };
-            return;
-        };
-        if (mode == engineMode) { return; };
-        if (engineMode == ENG_IDLE) { sIdle.stop(); };
-        if (engineMode == ENG_MOVING) { sMoving.stop(); };
-        engineMode = mode;
-        if (mode == ENG_IDLE) { sIdle.play(); };
-        if (mode == ENG_MOVING) { sMoving.play(); };
-        void
-    };
+                sIdle.stop()
+                sMoving.stop()
+                engineMode = ENG_SILENT
+            }
+            return
+        }
+        if (mode == engineMode) { return }
+        if (engineMode == ENG_IDLE)   { sIdle.stop() }
+        if (engineMode == ENG_MOVING) { sMoving.stop() }
+        engineMode = mode
+        if (mode == ENG_IDLE)   { sIdle.play() }
+        if (mode == ENG_MOVING) { sMoving.play() }
+    }
 
     func play(int id) void {
-        if (!enabled) { return; };
-        if (id == SND_STAGE_START) {
-            stopAll();
-            mStageStart.stop();
-            mStageStart.play();
-        } else if (id == SND_GAME_OVER) {
-            stopAll();
-            mGameOver.stop();
-            mGameOver.play();
-        } else if (id == SND_HIGHSCORE) {
-            stopAll();
-            mHighScore.stop();
-            mHighScore.play();
-        } else if (id == SND_PAUSE) {
-            stopAll();
-            sPause.play();
-        } else if (id == SND_PLAYER_RESPAWN) {
-            stopAll();
-            sRespawn.play();
-        } else if (id == SND_BONUS_APPEARED) { sBonusAppear.play(); }
-        else if (id == SND_BONUS_OBTAINED) { sBonusObtain.play(); }
-        else if (id == SND_HIT_BRICK) { sHitBrick.play(); }
-        else if (id == SND_HIT_BOUNDARY) { sHitBound.play(); }
-        else if (id == SND_HIT_STONE) { sHitStone.play(); }
-        else if (id == SND_HIT_BULLET) { sHitBullet.play(); }
-        else if (id == SND_EAGLE_DESTROYED) { sEagleDead.play(); }
-        else if (id == SND_ENEMY_DESTROYED) { sEnemyDead.play(); }
-        else if (id == SND_ENEMY_HIT) { sEnemyHit.play(); }
-        else if (id == SND_MENU_SELECT) { sMenu.play(); }
-        else if (id == SND_PLAYER_DESTROYED) { sPlayerDead.play(); }
-        else if (id == SND_PLAYER_FIRED) { sPlayerFire.play(); }
-        else if (id == SND_PLAYER_HIT) { sPlayerHit.play(); }
-        else if (id == SND_PLAYER_LIFE_UP) { sLifeUp.play(); }
-        else if (id == SND_SCORE_TICK) { sScoreTick.play(); };
-        void
-    };
-};
+        if (!enabled || id < 0 || id >= sfx.len()) { return }
+        let isMusic = id == SND_STAGE_START || id == SND_GAME_OVER || id == SND_HIGHSCORE
+        if (isMusic || id == SND_PAUSE || id == SND_PLAYER_RESPAWN) {
+            stopAll()
+            if (isMusic) { sfx[id].stop() }
+        }
+        sfx[id].play()
+    }
+}

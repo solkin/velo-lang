@@ -1,0 +1,168 @@
+# Flappy Bird — exact physics & geometry engine ported 1-for-1 from quietshu/FlappyBird.
+#
+# Modes (matching fb.js):
+#   0 = Easy   — dropSpeed 0.3, delta 100 (wide 220 dp gap)
+#   1 = Normal — dropSpeed 0.3, delta 0   (classic 120 dp gap)
+#   2 = Hard   — dropSpeed 0.3, delta 0   (pipes oscillate vertically +/-1 dp/frame)
+
+import "std/random"
+
+let TICK_MS = 16
+let PIPE_STEP = 220
+let PIPE_W = 52
+let PIPE_CAP_H = 24
+let LAND_W = 336
+let LAND_H = 112
+let SKY_W = 276
+let SKY_H = 109
+let BIRD_W = 34
+let BIRD_H = 24
+let PIPE_SLOTS = 16
+let DEATH_GRACE_MS = 280
+
+# Per-step events returned by step() so the UI shell plays SFX without coupling audio into physics.
+let EV_NONE = 0
+let EV_POINT = 1
+let EV_HIT = 2
+
+class FlappyEngine(Random rng) {
+    int width = 360
+    int height = 560
+    int birdPos = 126
+
+    int dist = 0
+    float birdY = 224.0
+    int birdF = 0
+    int birdN = 0
+    float birdV = 0.0
+    float dropSpeed = 0.3
+
+    int mode = 0
+    int delta = 100
+    bool death = true
+    bool showSplash = true
+    int deadAtMs = 0
+    int score = 0
+    int maxScore = 0
+
+    array[int] pipes = new array[int](PIPE_SLOTS)
+    array[int] pipesDir = new array[int](PIPE_SLOTS)
+    int pipeSt = 0
+    int pipeNumber = 10
+
+    func nextPipeY() int {
+        let raw = height - 300 - delta
+        let span = if raw < 20 then 20 else raw
+        return rng.nextIntBound(span) + 10
+    }
+
+    func nextPipeDir() int {
+        return rng.nextIntBound(2)
+    }
+
+    func reset(bool keepSplash) void {
+        death = true
+        showSplash = keepSplash
+        dist = 0
+        birdPos = (width * 35) / 100
+        birdY = (height - LAND_H) / 2
+        birdF = 0
+        birdN = 0
+        birdV = 0.0
+        score = 0
+        pipeSt = 0
+        pipeNumber = 10
+        for i in 0..10 {
+            pipes[i % PIPE_SLOTS] = nextPipeY()
+            pipesDir[i % PIPE_SLOTS] = nextPipeDir()
+        }
+    }
+
+    func resize(int w, int h) void {
+        width = w
+        height = h
+        birdPos = (width * 35) / 100
+        if (death && showSplash) {
+            reset(true)
+        }
+    }
+
+    func selectMode(int nextMode) void {
+        mode = nextMode
+        dropSpeed = 0.3
+        delta = if nextMode == 0 then 100 else 0
+        reset(true)
+    }
+
+    # Returns true when a flap was accepted (either starting a run or mid-air).
+    func flap(int nowMs) bool {
+        if (death) {
+            if (!showSplash && (nowMs - deadAtMs) < DEATH_GRACE_MS) { return false }
+            reset(false)
+            death = false
+            birdV = 6.0
+            return true
+        }
+        birdV = 6.0
+        return true
+    }
+
+    # Advance one 60 Hz frame in exact fb.js order; returns EV_NONE / EV_POINT / EV_HIT.
+    func step(int nowMs) int {
+        if (death) { return EV_NONE }
+
+        let hardMax = if height - 300 < 20 then 20 else height - 300
+        let endPipe = pipeNumber
+        for i in pipeSt..endPipe {
+            let slot = i % PIPE_SLOTS
+            let x = width - dist + i * PIPE_STEP
+            let y = pipes[slot]
+
+            if (x < birdPos + 32 && x + 50 > birdPos &&
+                (birdY < y + 22 || birdY + 22.0 > y + 144 + delta)) {
+                death = true
+            } else if (x + 40 < 0) {
+                pipeSt += 1
+                let newSlot = pipeNumber % PIPE_SLOTS
+                pipes[newSlot] = nextPipeY()
+                pipesDir[newSlot] = nextPipeDir()
+                pipeNumber += 1
+            }
+
+            if (mode == 2) {
+                if (pipesDir[slot] == 1) {
+                    if (y + 1 > hardMax) { pipesDir[slot] = 0; pipes[slot] = y - 1 }
+                    else { pipes[slot] = y + 1 }
+                } else {
+                    if (y - 1 < 10) { pipesDir[slot] = 1; pipes[slot] = y + 1 }
+                    else { pipes[slot] = y - 1 }
+                }
+            }
+        }
+
+        int event = EV_NONE
+        if (!death) {
+            dist += 2
+            let passStart = (width * 65) / 100
+            if (dist >= passStart && (dist - passStart) % PIPE_STEP <= 1) {
+                score += 1
+                if (score > maxScore) { maxScore = score }
+                event = EV_POINT
+            }
+
+            birdF = (birdF + 1) % 6
+            if (birdF == 0) { birdN = (birdN + 1) % 4 }
+            birdY -= birdV
+            birdV -= dropSpeed
+            if (birdY + 138.0 > height) { death = true }
+        }
+
+        if (death) {
+            showSplash = false
+            deadAtMs = nowMs
+            if (score > maxScore) { maxScore = score }
+            return EV_HIT
+        }
+        return event
+    }
+}

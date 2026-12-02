@@ -1,486 +1,279 @@
-# Flappy Bird — exact physics, geometry and sprite port of quietshu/FlappyBird
-# running on Velo's `.bag` bundle (`Assets` + `Bitmap`/`slice` + `Audio`/`Sound`).
-#
-# Modes (matching fb.js):
-#   Easy   (mode = 0) — dropSpeed 0.3, delta 100 (wide 220 dp gap)
-#   Normal (mode = 1) — dropSpeed 0.3, delta 0   (classic 120 dp gap)
-#   Hard   (mode = 2) — dropSpeed 0.3, delta 0   (pipes oscillate vertically +/-1 per frame)
-#   FL     (toggle)   — flashlight vignette around the bird
+# Flappy Bird — Material3 UI shell, sprite rendering & retro SFX around `FlappyEngine`.
 
-import "std/random";
+import "engine"
 
-Terminal term = new Terminal();
-Ui ui = new Ui();
-Colors colors = new Colors();
-Icons icons = new Icons();
-TextStyles styles = new TextStyles();
-Time time = new Time();
-Assets assets = new Assets();
-Audio audio = new Audio();
-Random rng = new Random(time.unix());
+Ui ui = new Ui()
+Colors colors = new Colors()
+Icons icons = new Icons()
+TextStyles styles = new TextStyles()
+Time time = new Time()
+Assets assets = new Assets()
+Audio audio = new Audio()
+Random rng = new Random(time.unix())
+
+FlappyEngine eng = new FlappyEngine(rng)
 
 # ---- bundled sprites & retro SFX -----------------------------------------------------------
-Bitmap skyBmp = ui.bitmap(assets.readBytes("images/sky.png"));
-Bitmap landBmp = ui.bitmap(assets.readBytes("images/land.png"));
-Bitmap birdSheet = ui.bitmap(assets.readBytes("images/bird.png"));
+Bitmap skyBmp = ui.bitmap(assets.readBytes("images/sky.png"))
+Bitmap landBmp = ui.bitmap(assets.readBytes("images/land.png"))
+Bitmap birdSheet = ui.bitmap(assets.readBytes("images/bird.png"))
 array[Bitmap] birdFrames = new array[Bitmap]{
     birdSheet.slice(0, 0, 34, 24),
     birdSheet.slice(0, 24, 34, 24),
     birdSheet.slice(0, 48, 34, 24),
     birdSheet.slice(0, 72, 34, 24)
-};
-Bitmap pipeBmp = ui.bitmap(assets.readBytes("images/pipe.png"));
-Bitmap pipeUpBmp = ui.bitmap(assets.readBytes("images/pipe-up.png"));
-Bitmap pipeDownBmp = ui.bitmap(assets.readBytes("images/pipe-down.png"));
-Bitmap scoreBoardBmp = ui.bitmap(assets.readBytes("images/scoreboard.png"));
-Bitmap replayBmp = ui.bitmap(assets.readBytes("images/replay.png"));
-Bitmap splashBmp = ui.bitmap(assets.readBytes("images/splash.png"));
+}
+Bitmap pipeBmp = ui.bitmap(assets.readBytes("images/pipe.png"))
+Bitmap pipeUpBmp = ui.bitmap(assets.readBytes("images/pipe-up.png"))
+Bitmap pipeDownBmp = ui.bitmap(assets.readBytes("images/pipe-down.png"))
+Bitmap scoreBoardBmp = ui.bitmap(assets.readBytes("images/scoreboard.png"))
+Bitmap replayBmp = ui.bitmap(assets.readBytes("images/replay.png"))
+Bitmap splashBmp = ui.bitmap(assets.readBytes("images/splash.png"))
 
-Sound sfxFlap = audio.sound(assets.readBytes("sfx/flap.wav"));
-Sound sfxPoint = audio.sound(assets.readBytes("sfx/point.wav"));
-Sound sfxHit = audio.sound(assets.readBytes("sfx/hit.wav"));
+Sound sfxFlap = audio.sound(assets.readBytes("sfx/flap.wav"))
+Sound sfxPoint = audio.sound(assets.readBytes("sfx/point.wav"))
+Sound sfxHit = audio.sound(assets.readBytes("sfx/hit.wav"))
 
-# ---- constants (matching fb.js 1-for-1) ----------------------------------------------------
-int TICK_MS = 16;          # ~60 FPS (1000 / 60)
-int PIPE_STEP = 220;       # horizontal spacing between pipes
-int PIPE_W = 52;
-int PIPE_CAP_H = 24;
-int LAND_W = 336;
-int LAND_H = 112;
-int SKY_W = 276;
-int SKY_H = 109;
-int BIRD_W = 34;
-int BIRD_H = 24;
-int PIPE_SLOTS = 16;       # ring buffer backing the 10 active pipes
-int DEATH_GRACE_MS = 280;  # brief guard so a mid-crash tap doesn't skip the scoreboard
+bool flashlightOn = false
+bool soundOn = true
+int loopToken = 0
 
-# ---- game state (top-level so closures share by reference) ---------------------------------
-int width = 360;
-int height = 560;
-int birdPos = 126;
-
-int dist = 0;
-float birdY = 224.0;
-int birdF = 0;
-int birdN = 0;
-float birdV = 0.0;
-float dropSpeed = 0.3;
-
-int mode = 0;              # 0 = Easy, 1 = Normal, 2 = Hard
-int delta = 100;           # 100 in Easy, 0 in Normal/Hard
-bool flashlightOn = false;
-bool soundOn = true;
-
-bool death = true;
-bool showSplash = true;
-int deadAtMs = 0;
-int score = 0;
-int maxScore = 0;
-int loopToken = 0;
-
-array[int] pipes = new array[int](PIPE_SLOTS);
-array[int] pipesDir = new array[int](PIPE_SLOTS);   # 1 = moving down, 0 = moving up
-int pipeSt = 0;
-int pipeNumber = 10;
-
-func nextPipeY() int {
-    int span = height - 300 - delta;
-    if (span < 20) { span = 20; };
-    return rng.nextIntBound(span) + 10;
-};
-
-func nextPipeDir() int {
-    return if (rng.nextIntBound(2) == 0) then 0 else 1;
-};
-
-func resetWorld(bool keepSplash) void {
-    loopToken = loopToken + 1;
-    death = true;
-    showSplash = keepSplash;
-    dist = 0;
-    birdPos = (width * 35) / 100;
-    birdY = ((height - LAND_H) / 2).float();
-    birdF = 0;
-    birdN = 0;
-    birdV = 0.0;
-    score = 0;
-    pipeSt = 0;
-    pipeNumber = 10;
-    int i = 0;
-    while (i < 10) {
-        pipes[i % PIPE_SLOTS] = nextPipeY();
-        pipesDir[i % PIPE_SLOTS] = nextPipeDir();
-        i = i + 1;
-    };
-    void
-};
-
-# ---- frame timer actor (runs off the UI/event loop) ----------------------------------------
+# ---- frame timer actor ---------------------------------------------------------------------
 actor class Ticker() {
-    Time t = new Time();
+    Time t = new Time()
     func after(int millis, int token, func[(int) void] done) void {
-        t.sleep(millis);
-        done(token);
-        void
-    };
-};
+        t.sleep(millis)
+        done(token)
+    }
+}
 
-actor[Ticker] ticker = new Ticker();
+actor[Ticker] ticker = new Ticker()
 
 # ---- Material3 screen layout ---------------------------------------------------------------
-Container root = ui.column().fillWidth().fillHeight().background(colors.background());
+Container root = ui.column().fillWidth().fillHeight().background(colors.background())
 
-AppBar bar = ui.appBar("Flappy Bird");
-root.add(bar);
+AppBar bar = ui.appBar("Flappy Bird")
+root.add(bar)
 
-# Compact HUD + mode controls above the playfield (never overlapping the tap area).
-Container hud = ui.column().paddingXY(12, 8).gap(6).fillWidth();
+Container hud = ui.column().paddingXY(12, 8).gap(6).fillWidth()
 
-Container topRow = ui.row().fillWidth().gap(10).align("centerVertical");
-Text scoreBadge = ui.text("Score: 0").style(styles.titleMedium()).bold().color(colors.onSurface());
-Text bestBadge = ui.text("Best: 0").style(styles.bodyMedium()).color(colors.onSurfaceVariant());
-Chip flChip = ui.chip("FL").checkable(true).checked(false);
-Chip sfxChip = ui.chip("SFX").checkable(true).checked(true);
-topRow.add(scoreBadge);
-topRow.add(bestBadge);
-topRow.add(ui.spacer().weight(1));
-topRow.add(flChip);
-topRow.add(sfxChip);
-hud.add(topRow);
+Container topRow = ui.row().fillWidth().gap(10).align("centerVertical")
+Text scoreBadge = ui.text("Score: 0").style(styles.titleMedium()).bold().color(colors.onSurface())
+Text bestBadge = ui.text("Best: 0").style(styles.bodyMedium()).color(colors.onSurfaceVariant())
+Chip flChip = ui.chip("FL").checkable(true).checked(false)
+Chip sfxChip = ui.chip("SFX").checkable(true).checked(true)
+topRow.add(scoreBadge)
+topRow.add(bestBadge)
+topRow.add(ui.spacer().weight(1))
+topRow.add(flChip)
+topRow.add(sfxChip)
+hud.add(topRow)
 
-Container modeRow = ui.row().fillWidth().gap(8);
-Chip easyChip = ui.chip("Easy").checkable(true).checked(true);
-Chip normalChip = ui.chip("Normal").checkable(true).checked(false);
-Chip hardChip = ui.chip("Hard").checkable(true).checked(false);
-modeRow.add(easyChip);
-modeRow.add(normalChip);
-modeRow.add(hardChip);
-hud.add(modeRow);
+Container modeRow = ui.row().fillWidth().gap(8)
+Chip easyChip = ui.chip("Easy").checkable(true).checked(true)
+Chip normalChip = ui.chip("Normal").checkable(true).checked(false)
+Chip hardChip = ui.chip("Hard").checkable(true).checked(false)
+modeRow.add(easyChip)
+modeRow.add(normalChip)
+modeRow.add(hardChip)
+hud.add(modeRow)
 
-root.add(hud);
+root.add(hud)
 
-# Main playfield: fills all remaining vertical space; tap anywhere to flap.
-Container boardWrap = ui.box().paddingXY(12, 0).fillWidth().weight(1);
-Canvas board = ui.canvas().fillWidth().fillHeight().corner(16).background("#4EC0CA");
-boardWrap.add(board);
-root.add(boardWrap);
+Container boardWrap = ui.box().paddingXY(12, 0).fillWidth().weight(1)
+Canvas board = ui.canvas().fillWidth().fillHeight().corner(16).background("#4EC0CA")
+boardWrap.add(board)
+root.add(boardWrap)
 
-Container footer = ui.row().paddingXY(12, 8).fillWidth().center();
-Text hint = ui.text("Tap anywhere on the sky to flap").style(styles.bodySmall()).color(colors.onSurfaceVariant());
-footer.add(hint);
-root.add(footer);
+Container footer = ui.row().paddingXY(12, 8).fillWidth().center()
+Text hint = ui.text("Tap anywhere on the sky to flap").style(styles.bodySmall()).color(colors.onSurfaceVariant())
+footer.add(hint)
+root.add(footer)
 
-# ---- rendering & per-frame step (exact fb.js order) ----------------------------------------
+# ---- rendering -----------------------------------------------------------------------------
 func updateHud() void {
-    scoreBadge.text("Score: ".con(score.str()));
-    bestBadge.text("Best: ".con(maxScore.str()));
-    void
-};
+    scoreBadge.text("Score: ${eng.score}")
+    bestBadge.text("Best: ${eng.maxScore}")
+}
 
 func drawSky() void {
-    board.drawRect(0, 0, width, height).color("#4EC0CA").fill();
-    int totWidth = 0;
-    int skyY = height - 221;
-    while (totWidth < width) {
-        board.drawBitmap(skyBmp, totWidth, skyY, SKY_W, SKY_H).pixelated();
-        totWidth = totWidth + SKY_W;
-    };
-    void
-};
+    board.drawRect(0, 0, eng.width + 2, eng.height + 2).color("#4EC0CA").fill()
+    int x = 0
+    let skyY = eng.height - 221
+    while (x < eng.width) {
+        board.drawBitmap(skyBmp, x, skyY, SKY_W, SKY_H).pixelated()
+        x += SKY_W
+    }
+}
 
-func drawPipesAndUpdate(bool active) void {
-    int i = pipeSt;
-    int endPipe = pipeNumber;
-    int landY = height - LAND_H;
-    int hardMaxY = height - 300;
-    if (hardMaxY < 20) { hardMaxY = 20; };
+func drawPipes() void {
+    let landY = eng.height - LAND_H
+    for i in eng.pipeSt..eng.pipeNumber {
+        let x = eng.width - eng.dist + i * PIPE_STEP
+        if (x + PIPE_W <= 0 || x >= eng.width) { continue }
+        let y = eng.pipes[i % PIPE_SLOTS]
+        if (y > 0) {
+            board.drawBitmap(pipeBmp, x, 0, PIPE_W, y).pixelated()
+        }
+        board.drawBitmap(pipeDownBmp, x, y, PIPE_W, PIPE_CAP_H).pixelated()
+        let botCapY = y + 144 + eng.delta
+        let botShaftY = y + 168 + eng.delta
+        let botShaftH = landY - botShaftY
+        if (botShaftH > 0) {
+            board.drawBitmap(pipeBmp, x, botShaftY, PIPE_W, botShaftH).pixelated()
+        }
+        board.drawBitmap(pipeUpBmp, x, botCapY, PIPE_W, PIPE_CAP_H).pixelated()
+    }
+}
 
-    while (i < endPipe) {
-        int slot = i % PIPE_SLOTS;
-        int x = width - dist + i * PIPE_STEP;
-        int y = pipes[slot];
-
-        # Only emit draw ops for pipes currently overlapping the viewport.
-        if (x + PIPE_W > 0 && x < width) {
-            if (y > 0) {
-                board.drawBitmap(pipeBmp, x, 0, PIPE_W, y).pixelated();
-            };
-            board.drawBitmap(pipeDownBmp, x, y, PIPE_W, PIPE_CAP_H).pixelated();
-            int botCapY = y + 144 + delta;
-            int botShaftY = y + 168 + delta;
-            int botShaftH = landY - botShaftY;
-            if (botShaftH > 0) {
-                board.drawBitmap(pipeBmp, x, botShaftY, PIPE_W, botShaftH).pixelated();
-            };
-            board.drawBitmap(pipeUpBmp, x, botCapY, PIPE_W, PIPE_CAP_H).pixelated();
-        };
-
-        if (active) {
-            # Exact fb.js pipe collision check.
-            if (x < birdPos + 32 && x + 50 > birdPos && (birdY < (y + 22).float() || birdY + 22.0 > (y + 144 + delta).float())) {
-                death = true;
-            } else {
-                if (x + 40 < 0) {
-                    pipeSt = pipeSt + 1;
-                    int newSlot = pipeNumber % PIPE_SLOTS;
-                    pipes[newSlot] = nextPipeY();
-                    pipesDir[newSlot] = nextPipeDir();
-                    pipeNumber = pipeNumber + 1;
-                };
-            };
-
-            # Hard mode (mode == 2): pipes oscillate vertically by 1 dp per frame.
-            if (mode == 2) {
-                if (pipesDir[slot] == 1) {
-                    if (y + 1 > hardMaxY) {
-                        pipesDir[slot] = 0;
-                        pipes[slot] = y - 1;
-                    } else {
-                        pipes[slot] = y + 1;
-                    };
-                } else {
-                    if (y - 1 < 10) {
-                        pipesDir[slot] = 1;
-                        pipes[slot] = y + 1;
-                    } else {
-                        pipes[slot] = y - 1;
-                    };
-                };
-            };
-        };
-
-        i = i + 1;
-    };
-    void
-};
-
-func drawLandAndScore(bool active) void {
-    int totWidth = 0 - (dist % LAND_W);
-    int landY = height - LAND_H;
-    while (totWidth < width) {
-        board.drawBitmap(landBmp, totWidth, landY, LAND_W, LAND_H).pixelated();
-        totWidth = totWidth + LAND_W;
-    };
-    if (active) {
-        dist = dist + 2;
-        int passStart = (width * 65) / 100;
-        if (dist >= passStart) {
-            int rem = (dist - passStart) % PIPE_STEP;
-            if (rem <= 1) {
-                score = score + 1;
-                if (score > maxScore) { maxScore = score; };
-                if (soundOn) { sfxPoint.play(); };
-                updateHud();
-            };
-        };
-    };
-    void
-};
+func drawLand() void {
+    int x = 0 - (eng.dist % LAND_W)
+    let landY = eng.height - LAND_H
+    while (x < eng.width) {
+        board.drawBitmap(landBmp, x, landY, LAND_W, LAND_H).pixelated()
+        x += LAND_W
+    }
+}
 
 func drawFlashlight() void {
-    int leftEdge = birdPos - 170;
+    let leftEdge = eng.birdPos - 170
     if (leftEdge > 0) {
-        board.drawRect(0, 0, leftEdge, height).color("#FF000000").fill();
-    };
-    board.drawRect(leftEdge, 0, 230, height)
-        .gradient(leftEdge, 0, birdPos + 60, 0, "#FF000000", "#00000000").fill();
+        board.drawRect(0, 0, leftEdge, eng.height + 2).color("#FF000000").fill()
+    }
+    board.drawRect(leftEdge, 0, 230, eng.height + 2)
+        .gradient(leftEdge, 0, eng.birdPos + 60, 0, "#FF000000", "#00000000").fill()
 
-    int rightStart = birdPos - 30;
-    board.drawRect(rightStart, 0, 220, height)
-        .gradient(rightStart, 0, birdPos + 190, 0, "#00000000", "#FF000000").fill();
-    int rightSolidX = birdPos + 190;
-    if (rightSolidX < width) {
-        board.drawRect(rightSolidX, 0, width - rightSolidX, height).color("#FF000000").fill();
-    };
-    void
-};
-
-func drawDeathOverlay() void {
-    if (showSplash) {
-        board.drawBitmap(splashBmp, width / 2 - 94, height / 2 - 54, 188, 57).pixelated();
-    } else {
-        board.drawBitmap(scoreBoardBmp, width / 2 - 118, height / 2 - 54, 236, 54).pixelated();
-    };
-    board.drawBitmap(replayBmp, width / 2 - 57, height / 2 + 10, 115, 70).pixelated();
-    void
-};
+    let rightStart = eng.birdPos - 30
+    board.drawRect(rightStart, 0, 220, eng.height + 2)
+        .gradient(rightStart, 0, eng.birdPos + 190, 0, "#00000000", "#FF000000").fill()
+    let rightSolidX = eng.birdPos + 190
+    if (rightSolidX < eng.width) {
+        board.drawRect(rightSolidX, 0, eng.width - rightSolidX + 2, eng.height + 2).color("#FF000000").fill()
+    }
+}
 
 func drawScoreText() void {
-    str txt = score.str();
-    int tx = width / 2 - txt.len() * 8;
-    int ty = (height * 15) / 100;
-    if (ty < 36) { ty = 36; };
-    board.drawText(tx, ty, txt, 28).color("#FFFFFFFF").stroke(4);
-    board.drawText(tx, ty, txt, 28).color("#FF000000").fill();
-    void
-};
+    let txt = eng.score.str()
+    let tx = eng.width / 2 - txt.len() * 8
+    let rawY = (eng.height * 15) / 100
+    let ty = if rawY < 36 then 36 else rawY
+    board.drawText(tx, ty, txt, 28).color("#FFFFFFFF").stroke(4)
+    board.drawText(tx, ty, txt, 28).color("#FF000000").fill()
+}
 
-func renderFrame(bool advance) void {
-    bool wasDead = death;
-    board.clear();
-    drawSky();
-    drawPipesAndUpdate(advance);
-    bool aliveAfterPipes = advance && (death == false);
-    drawLandAndScore(aliveAfterPipes);
-    if (flashlightOn) {
-        drawFlashlight();
-    };
+func render() void {
+    board.clear()
+    drawSky()
+    drawPipes()
+    drawLand()
+    if (flashlightOn) { drawFlashlight() }
+    board.drawBitmap(birdFrames[eng.birdN], eng.birdPos, eng.birdY.int(), BIRD_W, BIRD_H).pixelated()
 
-    # Draw bird at current position, then advance physics (exact fb.js order).
-    board.drawBitmap(birdFrames[birdN], birdPos, birdY.int(), BIRD_W, BIRD_H).pixelated();
-    if (aliveAfterPipes) {
-        birdF = (birdF + 1) % 6;
-        if (birdF == 0) {
-            birdN = (birdN + 1) % 4;
-        };
-        birdY = birdY - birdV;
-        birdV = birdV - dropSpeed;
-        if (birdY + 138.0 > height.float()) {
-            death = true;
-        };
-    };
-
-    if (death) {
-        if (wasDead == false) {
-            showSplash = false;
-            deadAtMs = time.millis();
-            loopToken = loopToken + 1;
-            if (score > maxScore) { maxScore = score; };
-            if (soundOn) { sfxHit.play(); };
-            hint.text("Game over — tap sky to replay");
-            updateHud();
-        };
-        drawDeathOverlay();
-    };
-    drawScoreText();
-    void
-};
+    if (eng.death) {
+        if (eng.showSplash) {
+            board.drawBitmap(splashBmp, eng.width / 2 - 94, eng.height / 2 - 54, 188, 57).pixelated()
+        } else {
+            board.drawBitmap(scoreBoardBmp, eng.width / 2 - 118, eng.height / 2 - 54, 236, 54).pixelated()
+        }
+        board.drawBitmap(replayBmp, eng.width / 2 - 57, eng.height / 2 + 10, 115, 70).pixelated()
+    }
+    drawScoreText()
+}
 
 # ---- game loop & input ---------------------------------------------------------------------
 func tick(int token) void {
-    if (token == loopToken && death == false) {
-        int frameStart = time.millis();
-        renderFrame(true);
-        if (death == false && token == loopToken) {
-            int delay = TICK_MS - (time.millis() - frameStart);
-            if (delay < 1) { delay = 1; };
-            async ticker.after(delay, token, func(int x) void {
-                tick(x);
-                void
-            });
-        };
-    };
-    void
-};
+    if (token != loopToken || eng.death) { return }
+    let frameStart = time.millis()
+    let ev = eng.step(frameStart)
+    if (ev == EV_POINT) {
+        if (soundOn) { sfxPoint.play() }
+        updateHud()
+    } else if (ev == EV_HIT) {
+        loopToken += 1
+        if (soundOn) { sfxHit.play() }
+        hint.text("Game over — tap sky to replay")
+        updateHud()
+    }
+    render()
+
+    if (!eng.death && token == loopToken) {
+        let rawDelay = TICK_MS - (time.millis() - frameStart)
+        let delay = if rawDelay < 1 then 1 else rawDelay
+        async ticker.after(delay, token, tick)
+    }
+}
 
 func startLoop() void {
-    loopToken = loopToken + 1;
-    int t = loopToken;
-    async ticker.after(TICK_MS, t, func(int x) void {
-        tick(x);
-        void
-    });
-    void
-};
+    loopToken += 1
+    async ticker.after(TICK_MS, loopToken, tick)
+}
 
 func jump() void {
-    if (death) {
-        if (showSplash == false && (time.millis() - deadAtMs) < DEATH_GRACE_MS) {
-            return;
-        };
-        resetWorld(false);
-        death = false;
-        birdV = 6.0;
-        hint.text("Tap sky to keep flying");
-        updateHud();
-        if (soundOn) { sfxFlap.play(); };
-        renderFrame(false);
-        startLoop();
-    } else {
-        birdV = 6.0;
-        if (soundOn) { sfxFlap.play(); };
-    };
-    void
-};
+    let wasDead = eng.death
+    if (!eng.flap(time.millis())) { return }
+    if (soundOn) { sfxFlap.play() }
+    if (wasDead) {
+        hint.text("Tap sky to keep flying")
+        updateHud()
+        render()
+        startLoop()
+    }
+}
 
 func selectMode(int nextMode) void {
-    mode = nextMode;
-    dropSpeed = 0.3;
-    delta = if (nextMode == 0) then 100 else 0;
-    easyChip.checked(nextMode == 0);
-    normalChip.checked(nextMode == 1);
-    hardChip.checked(nextMode == 2);
-    resetWorld(true);
-    hint.text("Tap anywhere on the sky to flap");
-    updateHud();
-    renderFrame(false);
-    void
-};
+    loopToken += 1
+    eng.selectMode(nextMode)
+    easyChip.checked(nextMode == 0)
+    normalChip.checked(nextMode == 1)
+    hardChip.checked(nextMode == 2)
+    hint.text("Tap anywhere on the sky to flap")
+    updateHud()
+    render()
+}
 
 func closeGame() void {
-    loopToken = loopToken + 1;
-    death = true;
-    audio.stopAll();
-    ui.close();
-    void
-};
+    loopToken += 1
+    eng.reset(true)
+    audio.stopAll()
+    ui.close()
+}
 
 # ---- UI event wiring -----------------------------------------------------------------------
-bar.onNav(func() void {
-    closeGame();
-    void
-});
-
+bar.onNav(closeGame)
 bar.action("Restart", icons.refresh(), func() void {
-    resetWorld(true);
-    hint.text("Tap anywhere on the sky to flap");
-    updateHud();
-    renderFrame(false);
-    void
-});
+    loopToken += 1
+    eng.reset(true)
+    hint.text("Tap anywhere on the sky to flap")
+    updateHud()
+    render()
+})
 
-easyChip.onClick(func() void { selectMode(0); void });
-normalChip.onClick(func() void { selectMode(1); void });
-hardChip.onClick(func() void { selectMode(2); void });
+easyChip.onClick(func() void { selectMode(0) })
+normalChip.onClick(func() void { selectMode(1) })
+hardChip.onClick(func() void { selectMode(2) })
 
 flChip.onToggle(func(bool on) void {
-    flashlightOn = on;
-    if (death) { renderFrame(false); };
-    void
-});
+    flashlightOn = on
+    if (eng.death) { render() }
+})
 
 sfxChip.onToggle(func(bool on) void {
-    soundOn = on;
-    audio.volume(if (soundOn) then 100 else 0);
-    void
-});
+    soundOn = on
+    audio.volume(if soundOn then 100 else 0)
+})
 
 board.onResize(func(int w, int h) void {
     if (w > 0 && h > 0) {
-        width = w;
-        height = h;
-        birdPos = (width * 35) / 100;
-        if (death) {
-            if (showSplash) { resetWorld(true); };
-            renderFrame(false);
-        };
-    };
-    void
-});
+        eng.resize(w, h)
+        if (eng.death) { render() }
+    }
+})
 
-board.onPointerDown(func(int x, int y) void {
-    jump();
-    void
-});
+board.onPointerDown(func(int x, int y) void { jump() })
 
 # ---- launch --------------------------------------------------------------------------------
-resetWorld(true);
-updateHud();
-renderFrame(false);
-ui.open(root);
-ui.onBack(func() void {
-    closeGame();
-    void
-});
-
-term.println("Flappy Bird opened — tap the sky to flap! Modes: Easy / Normal / Hard + Flashlight.");
+eng.reset(true)
+updateHud()
+render()
+ui.open(root)
+ui.onBack(closeGame)

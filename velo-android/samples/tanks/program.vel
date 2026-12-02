@@ -4,526 +4,466 @@
 # using pixel-art slices from `textures/texture.png`, all 35 original stages and 22 OGG sounds,
 # paired with an ergonomic mobile D-pad + FIRE arcade layout.
 
-import "engine";
+import "engine"
 
-Terminal term = new Terminal();
-Ui ui = new Ui();
-Colors colors = new Colors();
-Icons icons = new Icons();
-TextStyles styles = new TextStyles();
-Time time = new Time();
-Assets assets = new Assets();
-Audio audio = new Audio();
-Random rng = new Random(time.unix());
+Ui ui = new Ui()
+Colors colors = new Colors()
+Icons icons = new Icons()
+TextStyles styles = new TextStyles()
+Time time = new Time()
+Assets assets = new Assets()
+Audio audio = new Audio()
+Random rng = new Random(time.unix())
 
-SpriteBank spr = new SpriteBank(ui, assets);
-spr.init();
+SpriteBank spr = new SpriteBank(ui, assets)
+spr.init()
 
-SoundBank snd = new SoundBank(audio, assets);
-GameEngine eng = new GameEngine(assets, snd, rng);
-eng.init();
+SoundBank snd = new SoundBank(audio, assets)
+GameEngine eng = new GameEngine(assets, snd, rng)
+eng.init()
 
 # ---- frame timer actor (runs off the UI/event loop) ----------------------------------------
-int TICK_MS = 16;
-int loopToken = 0;
-bool alive = true;
-int lastTickMs = 0;
+let TICK_MS = 16
+int loopToken = 0
+bool alive = true
+int lastTickMs = 0
 
 actor class Ticker() {
-    Time t = new Time();
+    Time t = new Time()
     func after(int millis, int token, func[(int) void] done) void {
-        t.sleep(millis);
-        done(token);
-        void
-    };
-};
+        t.sleep(millis)
+        done(token)
+    }
+}
 
-actor[Ticker] ticker = new Ticker();
+actor[Ticker] ticker = new Ticker()
 
 # ---- canvas metrics (464 × 416 aspect ratio) -----------------------------------------------
-int cw = 360;
-int ch = 323;
+int cw = 360
+int ch = 323
 
-func sx(int v) int { return (v * cw) / SCREEN_W; };
-func sy(int v) int { return (v * ch) / SCREEN_H; };
-func sw(int x, int w) int { return sx(x + w) - sx(x); };
-func sh(int y, int h) int { return sy(y + h) - sy(y); };
+func sx(int v) int { return (v * cw) / SCREEN_W }
+func sy(int v) int { return (v * ch) / SCREEN_H }
+func sw(int x, int w) int { return sx(x + w) - sx(x) }
+func sh(int y, int h) int { return sy(y + h) - sy(y) }
 func sFont(int baseSize) int {
-    int f = (baseSize * ch) / SCREEN_H;
-    return if (f < 8) then 8 else f;
-};
+    let f = (baseSize * ch) / SCREEN_H
+    return if f < 8 then 8 else f
+}
 
 # ---- Material3 screen layout ---------------------------------------------------------------
-Container root = ui.column().fillWidth().fillHeight().background(colors.background());
+Container root = ui.column().fillWidth().fillHeight().background(colors.background())
 
-AppBar bar = ui.appBar("Tanks");
-root.add(bar);
+AppBar bar = ui.appBar("Tanks")
+root.add(bar)
 
 # Compact top bar: live score, high score and SFX toggle.
-Container topBar = ui.row().paddingXY(12, 6).gap(8).fillWidth().align("centerVertical");
-Text scoreText = ui.text("SCORE 0").style(styles.titleSmall()).bold().color(colors.onSurface());
-Text hiText = ui.text("HI 2000").style(styles.bodyMedium()).color(colors.onSurfaceVariant());
-Chip sfxChip = ui.chip("SFX").checkable(true).checked(true);
-topBar.add(scoreText);
-topBar.add(hiText);
-topBar.add(ui.spacer().weight(1));
-topBar.add(sfxChip);
-root.add(topBar);
+Container topBar = ui.row().paddingXY(12, 6).gap(8).fillWidth().align("centerVertical")
+Text scoreText = ui.text("SCORE 0").style(styles.titleSmall()).bold().color(colors.onSurface())
+Text hiText = ui.text("HI 2000").style(styles.bodyMedium()).color(colors.onSurfaceVariant())
+Chip sfxChip = ui.chip("SFX").checkable(true).checked(true)
+topBar.add(scoreText)
+topBar.add(hiText)
+topBar.add(ui.spacer().weight(1))
+topBar.add(sfxChip)
+root.add(topBar)
 
 # Playfield bezel + locked 464:416 retro canvas.
-Container boardWrap = ui.column().paddingXY(8, 4).fillWidth().weight(1).center().background("#141414");
-Canvas board = ui.canvas().fillWidth().aspectRatio(SCREEN_W, SCREEN_H).background("#6E6E6E");
-boardWrap.add(board);
-root.add(boardWrap);
+Container boardWrap = ui.column().paddingXY(8, 4).fillWidth().weight(1).center().background("#141414")
+Canvas board = ui.canvas().fillWidth().aspectRatio(SCREEN_W, SCREEN_H).background("#6E6E6E")
+boardWrap.add(board)
+root.add(boardWrap)
 
 # Arcade gamepad: cross D-pad on the left, large FIRE + NEXT STAGE on the right.
-Button btnUp = ui.tonalButton("▲").fillWidth().height(56);
-Button btnDown = ui.tonalButton("▼").fillWidth().height(56);
-Button btnLeft = ui.tonalButton("◀").fillWidth().height(56);
-Button btnRight = ui.tonalButton("▶").fillWidth().height(56);
+Button btnUp = ui.tonalButton("▲").fillWidth().height(56)
+Button btnDown = ui.tonalButton("▼").fillWidth().height(56)
+Button btnLeft = ui.tonalButton("◀").fillWidth().height(56)
+Button btnRight = ui.tonalButton("▶").fillWidth().height(56)
 
-Container dpadColL = ui.column().weight(1).center();
-dpadColL.add(btnLeft);
+Container dpadColL = ui.column().weight(1).center()
+dpadColL.add(btnLeft)
 
-Container dpadColC = ui.column().weight(1).gap(6);
-dpadColC.add(btnUp);
-dpadColC.add(ui.spacer().height(56));
-dpadColC.add(btnDown);
+Container dpadColC = ui.column().weight(1).gap(6)
+dpadColC.add(btnUp)
+dpadColC.add(ui.spacer().height(56))
+dpadColC.add(btnDown)
 
-Container dpadColR = ui.column().weight(1).center();
-dpadColR.add(btnRight);
+Container dpadColR = ui.column().weight(1).center()
+dpadColR.add(btnRight)
 
-Container dpad = ui.row().weight(3).gap(6).align("centerVertical");
-dpad.add(dpadColL);
-dpad.add(dpadColC);
-dpad.add(dpadColR);
+Container dpad = ui.row().weight(3).gap(6).align("centerVertical")
+dpad.add(dpadColL)
+dpad.add(dpadColC)
+dpad.add(dpadColR)
 
-Button btnFire = ui.button("FIRE").fillWidth().height(96).corner(24).bold();
-Button btnNext = ui.outlinedButton("NEXT STAGE").fillWidth().height(48);
+Button btnFire = ui.button("FIRE").fillWidth().height(96).corner(24).bold()
+Button btnNext = ui.outlinedButton("NEXT STAGE").fillWidth().height(48)
 
-Container actionCol = ui.column().weight(2).gap(12).center();
-actionCol.add(btnFire);
-actionCol.add(btnNext);
+Container actionCol = ui.column().weight(2).gap(12).center()
+actionCol.add(btnFire)
+actionCol.add(btnNext)
 
-Container controls = ui.row().paddingXY(14, 14).gap(16).fillWidth().align("centerVertical");
-controls.add(dpad);
-controls.add(actionCol);
-root.add(controls);
+Container controls = ui.row().paddingXY(14, 14).gap(16).fillWidth().align("centerVertical")
+controls.add(dpad)
+controls.add(actionCol)
+root.add(controls)
 
 # ---- drawing helpers -----------------------------------------------------------------------
 func drawSprite(Bitmap bmp, int x, int y, int w, int h) void {
-    board.drawBitmap(bmp, sx(x), sy(y), sw(x, w), sh(y, h)).pixelated();
-    void
-};
+    board.drawBitmap(bmp, sx(x), sy(y), sw(x, w), sh(y, h)).pixelated()
+}
 
 func drawBox(int x, int y, int w, int h, str col) void {
-    board.drawRect(sx(x), sy(y), sw(x, w), sh(y, h)).color(col).fill();
-    void
-};
+    board.drawRect(sx(x), sy(y), sw(x, w), sh(y, h)).color(col).fill()
+}
+
+func fillBg(str col) void {
+    board.drawRect(0, 0, cw + 2, ch + 2).color(col).fill()
+}
 
 func estimateTextWidth(str txt, int sz) int {
-    int units = 0;
-    int i = 0;
-    int n = txt.len();
-    while (i < n) {
-        int ch = txt[i];
-        if (ch == 32 || ch == 73 || ch == 45 || ch == 46 || ch == 49) {
-            units = units + 34;
-        } else if (ch == 77 || ch == 87) {
-            units = units + 74;
-        } else {
-            units = units + 56;
-        };
-        i = i + 1;
-    };
-    return (units * sz) / 100;
-};
+    int units = 0
+    for i in 0..txt.len() {
+        let ch = txt[i]
+        units += if ch == 32 || ch == 73 || ch == 45 || ch == 46 || ch == 49 then 34
+            else if ch == 77 || ch == 87 then 74
+            else 56
+    }
+    return (units * sz) / 100
+}
 
 func drawCenteredText(int vy, str txt, int fontSize, str col) void {
-    int sz = sFont(fontSize);
-    int estW = estimateTextWidth(txt, sz);
-    int px = (cw - estW) / 2;
-    if (px < 4) { px = 4; };
-    board.drawText(px, sy(vy) + sz, txt, sz).color(col);
-    void
-};
+    let sz = sFont(fontSize)
+    let px = imax(4, (cw - estimateTextWidth(txt, sz)) / 2)
+    board.drawText(px, sy(vy) + sz, txt, sz).color(col)
+}
 
 func drawMapCenteredText(int vy, str txt, int fontSize, str col) void {
-    int sz = sFont(fontSize);
-    int estW = estimateTextWidth(txt, sz);
-    int px = (sx(MAP_W) - estW) / 2;
-    if (px < 4) { px = 4; };
-    board.drawText(px, sy(vy) + sz, txt, sz).color(col);
-    void
-};
+    let sz = sFont(fontSize)
+    let px = imax(4, (sx(MAP_W) - estimateTextWidth(txt, sz)) / 2)
+    board.drawText(px, sy(vy) + sz, txt, sz).color(col)
+}
 
 func drawMenuScreen() void {
-    drawBox(0, 0, SCREEN_W, SCREEN_H, "#000000");
-    drawCenteredText(16, "HI- ".con(eng.highScore.str()), 12, "#FFFFFF");
+    fillBg("#000000")
+    drawCenteredText(16, "HI- ${eng.highScore}", 12, "#FFFFFF")
 
     # Brick TANKS logo centered at y = 50
-    drawSprite(spr.logo, (SCREEN_W - 406) / 2, 50, 406, 72);
+    drawSprite(spr.logo, (SCREEN_W - 406) / 2, 50, 406, 72)
 
     # Animated tank cursor
-    int cursorY = (eng.menuIndex + 1) * 32 + 110;
-    drawSprite(spr.playerSprite(0, D_RIGHT, eng.previewFrame), 140, cursorY, 32, 32);
+    let cursorY = (eng.menuIndex + 1) * 32 + 110
+    drawSprite(spr.playerSprite(0, D_RIGHT, eng.previewFrame), 140, cursorY, 32, 32)
 
-    int itemFont = sFont(16);
-    board.drawText(sx(186), sy(158) + itemFont / 3, "START", itemFont).color("#FFFFFF");
-    board.drawText(sx(186), sy(190) + itemFont / 3, "EXIT", itemFont).color("#FFFFFF");
+    let itemFont = sFont(16)
+    board.drawText(sx(186), sy(158) + itemFont / 3, "START", itemFont).color("#FFFFFF")
+    board.drawText(sx(186), sy(190) + itemFont / 3, "EXIT", itemFont).color("#FFFFFF")
 
-    drawCenteredText(290, "TAP START OR SCREEN TO PLAY", 11, "#AAAAAA");
-    void
-};
+    drawCenteredText(290, "TAP START OR SCREEN TO PLAY", 11, "#AAAAAA")
+}
 
 func drawStageSelectScreen() void {
-    drawBox(0, 0, SCREEN_W, SCREEN_H, "#B4B4B4");
-    drawCenteredText(120, "SELECT STAGE", 18, "#000000");
-    drawCenteredText(188, "<   ".con(eng.selectedStage.str()).con("   >"), 26, "#000000");
-    drawCenteredText(280, "LEFT / RIGHT TO CHOOSE  -  START TO PLAY", 11, "#333333");
-    void
-};
+    fillBg("#B4B4B4")
+    drawCenteredText(120, "SELECT STAGE", 18, "#000000")
+    drawCenteredText(188, "<   ${eng.selectedStage}   >", 26, "#000000")
+    drawCenteredText(280, "LEFT / RIGHT TO CHOOSE  -  START TO PLAY", 11, "#333333")
+}
 
 func drawStatusPanel() void {
     # Remaining enemy icons (2 columns of 16x16)
-    int i = 0;
-    while (i < eng.enemiesToKill) {
-        int ex = MAP_W + 8 + 16 * (i % 2);
-        int ey = 5 + 16 * (i / 2);
-        drawSprite(spr.leftEnemy, ex, ey, 16, 16);
-        i = i + 1;
-    };
+    for i in 0..eng.enemiesToKill {
+        let ex = MAP_W + 8 + 16 * (i % 2)
+        let ey = 5 + 16 * (i / 2)
+        drawSprite(spr.leftEnemy, ex, ey, 16, 16)
+    }
 
     # Player 1 icon + lives
-    int py = (ENEMIES_TOTAL / 2) * 16 + 24;
-    drawSprite(spr.playerSprite(eng.pStars, D_UP, 0), MAP_W + 4, py, 16, 16);
-    int numFont = sFont(12);
-    board.drawText(sx(MAP_W + 22), sy(py) + numFont + 1, eng.pLives.str(), numFont).color("#000000");
+    let py = (ENEMIES_TOTAL / 2) * 16 + 24
+    drawSprite(spr.playerSprite(eng.pStars, D_UP, 0), MAP_W + 4, py, 16, 16)
+    let numFont = sFont(12)
+    board.drawText(sx(MAP_W + 22), sy(py) + numFont + 1, eng.pLives.str(), numFont).color("#000000")
 
     # Stage flag + number
-    int fy = py + 40;
-    drawSprite(spr.stageStatus, MAP_W + 8, fy, 32, 32);
-    board.drawText(sx(MAP_W + 16), sy(fy + 30) + numFont, eng.currentStage.str(), numFont).color("#000000");
-    void
-};
+    let fy = py + 40
+    drawSprite(spr.stageStatus, MAP_W + 8, fy, 32, 32)
+    board.drawText(sx(MAP_W + 16), sy(fy + 30) + numFont, eng.currentStage.str(), numFont).color("#000000")
+}
 
 func drawGameScene() void {
     # Gray status panel background + black 416x416 playfield
-    drawBox(0, 0, SCREEN_W, SCREEN_H, "#6E6E6E");
-    drawBox(0, 0, MAP_W, MAP_H, "#000000");
+    fillBg("#6E6E6E")
+    drawBox(0, 0, MAP_W, MAP_H, "#000000")
 
     # Layer 1: terrain tiles except bushes
-    int r = 0;
-    while (r < MAP_ROWS) {
-        int c = 0;
-        while (c < MAP_COLS) {
-            int idx = r * MAP_COLS + c;
-            int t = eng.tileType[idx];
-            if (t != TILE_EMPTY && t != TILE_BUSH) {
-                int tx = c * TILE_SZ;
-                int ty = r * TILE_SZ;
-                if (t == TILE_BRICK) {
-                    int code = eng.brickCode[idx];
-                    if (code >= 0 && code < 9) {
-                        drawSprite(spr.brick[code], tx, ty, 16, 16);
-                    };
-                } else if (t == TILE_STONE) {
-                    drawSprite(spr.stone, tx, ty, 16, 16);
-                } else if (t == TILE_WATER) {
-                    drawSprite(spr.water[eng.waterFrame], tx, ty, 16, 16);
-                } else if (t == TILE_ICE) {
-                    drawSprite(spr.ice, tx, ty, 16, 16);
-                };
-            };
-            c = c + 1;
-        };
-        r = r + 1;
-    };
+    for r in 0..MAP_ROWS {
+        for c in 0..MAP_COLS {
+            let idx = r * MAP_COLS + c
+            let t = eng.tileType[idx]
+            if (t == TILE_EMPTY || t == TILE_BUSH) { continue }
+            let tx = c * TILE_SZ
+            let ty = r * TILE_SZ
+            if (t == TILE_BRICK) {
+                let code = eng.brickCode[idx]
+                if (code >= 0 && code < 9) { drawSprite(spr.brick[code], tx, ty, 16, 16) }
+            } else if (t == TILE_STONE) {
+                drawSprite(spr.stone, tx, ty, 16, 16)
+            } else if (t == TILE_WATER) {
+                drawSprite(spr.water[eng.waterFrame], tx, ty, 16, 16)
+            } else if (t == TILE_ICE) {
+                drawSprite(spr.ice, tx, ty, 16, 16)
+            }
+        }
+    }
 
     # Player tank + active shield / boat overlays
-    int px = eng.pX.int();
-    int py = eng.pY.int();
+    let px = eng.pX.int()
+    let py = eng.pY.int()
     if (eng.pState == T_CREATING) {
-        drawSprite(spr.create[eng.pFrame % 10], px, py, 32, 32);
+        drawSprite(spr.create[eng.pFrame % 10], px, py, 32, 32)
     } else if (eng.pState == T_ALIVE) {
-        drawSprite(spr.playerSprite(eng.pStars, eng.pDir, eng.pFrame), px, py, 32, 32);
-        if (eng.pHasBoat) {
-            drawSprite(spr.boatP1, px, py, 32, 32);
-        };
-        if (eng.pShieldTimer > 0) {
-            drawSprite(spr.shield[eng.pShieldFrame], px, py, 32, 32);
-        };
+        drawSprite(spr.playerSprite(eng.pStars, eng.pDir, eng.pFrame), px, py, 32, 32)
+        if (eng.pHasBoat) { drawSprite(spr.boatP1, px, py, 32, 32) }
+        if (eng.pShieldTimer > 0) { drawSprite(spr.shield[eng.pShieldFrame], px, py, 32, 32) }
     } else if (eng.pState == T_DESTROYED) {
-        drawSprite(spr.destroyTank[eng.pFrame % 7], px - 16, py - 16, 64, 64);
-    };
+        drawSprite(spr.destroyTank[eng.pFrame % 7], px - 16, py - 16, 64, 64)
+    }
 
     # Enemies
-    int i = 0;
-    while (i < MAX_ENEMIES) {
-        int st = eng.eState[i];
-        if (st != T_INACTIVE) {
-            int ex = eng.eX[i].int();
-            int ey = eng.eY[i].int();
-            if (st == T_CREATING) {
-                drawSprite(spr.create[eng.eFrame[i] % 10], ex, ey, 32, 32);
-            } else if (st == T_ALIVE) {
-                drawSprite(spr.enemySprite(eng.eKind[i], eng.eArmor[i], eng.eBonus[i], eng.eDir[i], eng.eFrame[i]), ex, ey, 32, 32);
-            } else if (st == T_DESTROYED) {
-                drawSprite(spr.destroyTank[eng.eFrame[i] % 7], ex - 16, ey - 16, 64, 64);
-            };
-        };
-        i = i + 1;
-    };
+    for i in 0..MAX_ENEMIES {
+        let st = eng.eState[i]
+        if (st == T_INACTIVE) { continue }
+        let ex = eng.eX[i].int()
+        let ey = eng.eY[i].int()
+        if (st == T_CREATING) {
+            drawSprite(spr.create[eng.eFrame[i] % 10], ex, ey, 32, 32)
+        } else if (st == T_ALIVE) {
+            drawSprite(spr.enemySprite(eng.eKind[i], eng.eArmor[i], eng.eBonus[i], eng.eDir[i], eng.eFrame[i]), ex, ey, 32, 32)
+        } else if (st == T_DESTROYED) {
+            drawSprite(spr.destroyTank[eng.eFrame[i] % 7], ex - 16, ey - 16, 64, 64)
+        }
+    }
 
     # Bullets & bullet explosions
-    i = 0;
-    while (i < MAX_BULLETS) {
-        if (eng.bActive[i]) {
-            if (!eng.bExploding[i]) {
-                drawSprite(spr.bullet[eng.bDir[i]], eng.bX[i].int(), eng.bY[i].int(), 8, 8);
-            } else {
-                drawSprite(spr.destroyBullet[eng.bFrame[i] % 5], eng.bExpX[i], eng.bExpY[i], 32, 32);
-            };
-        };
-        i = i + 1;
-    };
+    for i in 0..MAX_BULLETS {
+        if (!eng.bActive[i]) { continue }
+        if (!eng.bExploding[i]) {
+            drawSprite(spr.bullet[eng.bDir[i]], eng.bX[i].int(), eng.bY[i].int(), 8, 8)
+        } else {
+            drawSprite(spr.destroyBullet[eng.bFrame[i] % 5], eng.bExpX[i], eng.bExpY[i], 32, 32)
+        }
+    }
 
     # Bonuses (blinking)
-    i = 0;
-    while (i < MAX_BONUSES) {
+    for i in 0..MAX_BONUSES {
         if (eng.bonActive[i] && eng.bonShow[i]) {
-            drawSprite(spr.bonus[eng.bonKind[i]], eng.bonX[i], eng.bonY[i], 32, 32);
-        };
-        i = i + 1;
-    };
+            drawSprite(spr.bonus[eng.bonKind[i]], eng.bonX[i], eng.bonY[i], 32, 32)
+        }
+    }
 
     # Layer 2: bushes (drawn over tanks) + Eagle
-    r = 0;
-    while (r < MAP_ROWS) {
-        int c = 0;
-        while (c < MAP_COLS) {
-            int idx = r * MAP_COLS + c;
-            if (eng.tileType[idx] == TILE_BUSH) {
-                drawSprite(spr.bush, c * TILE_SZ, r * TILE_SZ, 16, 16);
-            };
-            c = c + 1;
-        };
-        r = r + 1;
-    };
+    for r in 0..MAP_ROWS {
+        for c in 0..MAP_COLS {
+            if (eng.tileType[r * MAP_COLS + c] == TILE_BUSH) {
+                drawSprite(spr.bush, c * TILE_SZ, r * TILE_SZ, 16, 16)
+            }
+        }
+    }
 
     if (eng.eagleState == EAGLE_ALIVE) {
-        drawSprite(spr.eagle, 12 * TILE_SZ, 24 * TILE_SZ, 32, 32);
+        drawSprite(spr.eagle, 12 * TILE_SZ, 24 * TILE_SZ, 32, 32)
     } else if (eng.eagleState == EAGLE_DESTROYING) {
-        drawSprite(spr.destroyTank[eng.eagleFrame % 7], 12 * TILE_SZ - 16, 24 * TILE_SZ - 16, 64, 64);
+        drawSprite(spr.destroyTank[eng.eagleFrame % 7], 12 * TILE_SZ - 16, 24 * TILE_SZ - 16, 64, 64)
     } else {
-        drawSprite(spr.flag, 12 * TILE_SZ, 24 * TILE_SZ, 32, 32);
-    };
+        drawSprite(spr.flag, 12 * TILE_SZ, 24 * TILE_SZ, 32, 32)
+    }
 
-    drawStatusPanel();
+    drawStatusPanel()
 
     # Overlays: Stage start curtain / Pause / Rising Game Over
     if (eng.gameState == G_STARTING) {
-        float progress = eng.stateTimer.float() / STAGE_START_TIME.float();
-        if (progress > 1.0) { progress = 1.0; };
-        int curtainH = ((MAP_H / 2).float() * (1.0 - progress)).int();
+        let rawProg = eng.stateTimer.float() / STAGE_START_TIME
+        let progress = if rawProg > 1.0 then 1.0 else rawProg
+        let curtainH = ((MAP_H / 2) * (1.0 - progress)).int()
         if (curtainH > 0) {
-            drawBox(0, 0, MAP_W, curtainH, "#808080");
-            drawBox(0, MAP_H - curtainH, MAP_W, curtainH, "#808080");
-        };
-        drawMapCenteredText(190, "STAGE ".con(eng.currentStage.str()), 26, "#FFFFFF");
+            drawBox(0, 0, MAP_W, curtainH, "#808080")
+            drawBox(0, MAP_H - curtainH, MAP_W, curtainH, "#808080")
+        }
+        drawMapCenteredText(190, "STAGE ${eng.currentStage}", 26, "#FFFFFF")
     } else if (eng.gameState == G_PAUSE) {
-        board.drawRect(0, 0, sx(MAP_W), sy(MAP_H)).color("#000000").alpha(45).fill();
-        drawMapCenteredText(190, "PAUSE", 28, "#D82020");
+        board.drawRect(0, 0, sx(MAP_W), sy(MAP_H)).color("#000000").alpha(45).fill()
+        drawMapCenteredText(190, "PAUSE", 28, "#D82020")
     } else if (eng.gameState == G_GAME_OVER) {
-        drawMapCenteredText(eng.gameOverY.int(), "GAME OVER", 26, "#FF1010");
-    };
-    void
-};
+        drawMapCenteredText(eng.gameOverY.int(), "GAME OVER", 26, "#FF1010")
+    }
+}
 
 func drawScoresScreen() void {
-    drawBox(0, 0, SCREEN_W, SCREEN_H, "#000000");
+    fillBg("#000000")
 
     if (eng.scoreState == S_HIGHSCORE) {
-        int ci = (eng.stateTimer / 20) % 5;
-        str fc = "#FFDC00";
-        if (ci == 1) { fc = "#FF5050"; }
-        else if (ci == 2) { fc = "#FFFFFF"; }
-        else if (ci == 3) { fc = "#50FF50"; }
-        else if (ci == 4) { fc = "#50B4FF"; };
-        drawCenteredText(90, "HISCORE", 42, fc);
-        drawCenteredText(190, eng.highScore.str(), 36, fc);
-        return;
-    };
+        let fc = when (eng.stateTimer / 20) % 5 {
+            1 -> "#FF5050"
+            2 -> "#FFFFFF"
+            3 -> "#50FF50"
+            4 -> "#50B4FF"
+            else -> "#FFDC00"
+        }
+        drawCenteredText(90, "HISCORE", 42, fc)
+        drawCenteredText(190, eng.highScore.str(), 36, fc)
+        return
+    }
 
-    drawCenteredText(16, "HI- ".con(eng.highScore.str()), 12, "#FFFFFF");
-    drawCenteredText(44, "STAGE ".con(eng.currentStage.str()), 24, "#FFFFDC");
+    drawCenteredText(16, "HI- ${eng.highScore}", 12, "#FFFFFF")
+    drawCenteredText(44, "STAGE ${eng.currentStage}", 24, "#FFFFDC")
 
-    int hdrFont = sFont(12);
-    board.drawText(sx(100), sy(84) + hdrFont, "PLAYER", hdrFont).color("#FFFFFF");
-    board.drawText(sx(270), sy(84) + hdrFont, "SCORE", hdrFont).color("#FFFFFF");
-    drawBox(75, 108, 310, 2, "#FAFAC8");
+    let hdrFont = sFont(12)
+    board.drawText(sx(100), sy(84) + hdrFont, "PLAYER", hdrFont).color("#FFFFFF")
+    board.drawText(sx(270), sy(84) + hdrFont, "SCORE", hdrFont).color("#FFFFFF")
+    drawBox(75, 108, 310, 2, "#FAFAC8")
 
-    drawSprite(spr.playerSprite(eng.pStars, D_RIGHT, eng.previewFrame), 100, 122, 32, 32);
-    board.drawText(sx(144), sy(132) + hdrFont, "x".con(eng.pLives.str()), hdrFont).color("#FFFFFF");
-    int shown = if (eng.scoreCounter < eng.pScore) then eng.scoreCounter else eng.pScore;
-    board.drawText(sx(270), sy(132) + hdrFont, shown.str(), hdrFont).color("#FFFFFF");
+    drawSprite(spr.playerSprite(eng.pStars, D_RIGHT, eng.previewFrame), 100, 122, 32, 32)
+    board.drawText(sx(144), sy(132) + hdrFont, "x${eng.pLives}", hdrFont).color("#FFFFFF")
+    let shown = imin(eng.scoreCounter, eng.pScore)
+    board.drawText(sx(270), sy(132) + hdrFont, shown.str(), hdrFont).color("#FFFFFF")
 
-    drawCenteredText(290, "TAP NEXT OR SCREEN TO CONTINUE", 11, "#AAAAAA");
-    void
-};
+    drawCenteredText(290, "TAP NEXT OR SCREEN TO CONTINUE", 11, "#AAAAAA")
+}
 
-int hudScore = -1;
-int hudHi = -1;
-int hudAppState = -1;
-int hudGameState = -1;
+int hudScore = -1
+int hudHi = -1
+int hudAppState = -1
+int hudGameState = -1
 
 func syncHudWidgets() void {
     if (eng.pScore != hudScore) {
-        hudScore = eng.pScore;
-        scoreText.text("SCORE ".con(hudScore.str()));
-    };
+        hudScore = eng.pScore
+        scoreText.text("SCORE $hudScore")
+    }
     if (eng.highScore != hudHi) {
-        hudHi = eng.highScore;
-        hiText.text("HI ".con(hudHi.str()));
-    };
+        hudHi = eng.highScore
+        hiText.text("HI $hudHi")
+    }
     if (eng.appState != hudAppState || eng.gameState != hudGameState) {
-        hudAppState = eng.appState;
-        hudGameState = eng.gameState;
-        if (eng.appState == APP_MENU || eng.appState == APP_STAGE_SELECT) {
-            btnFire.text("START");
-        } else if (eng.appState == APP_SCORES) {
-            btnFire.text("NEXT");
-        } else {
-            btnFire.text("FIRE");
-        };
-        btnNext.enabled(eng.appState == APP_GAME && (eng.gameState == G_PLAYING || eng.gameState == G_STARTING));
-        bar.actionIcon("Pause", if (eng.appState == APP_GAME && eng.gameState == G_PAUSE) then icons.play() else icons.pause());
-    };
-    void
-};
+        hudAppState = eng.appState
+        hudGameState = eng.gameState
+        let fireLabel = when eng.appState {
+            0 -> "START"
+            1 -> "START"
+            3 -> "NEXT"
+            else -> "FIRE"
+        }
+        btnFire.text(fireLabel)
+        btnNext.enabled(eng.appState == APP_GAME && (eng.gameState == G_PLAYING || eng.gameState == G_STARTING))
+        bar.actionIcon("Pause", if eng.appState == APP_GAME && eng.gameState == G_PAUSE then icons.play() else icons.pause())
+    }
+}
 
 func render() void {
-    board.clear();
+    board.clear()
     if (eng.appState == APP_MENU) {
-        drawMenuScreen();
+        drawMenuScreen()
     } else if (eng.appState == APP_STAGE_SELECT) {
-        drawStageSelectScreen();
+        drawStageSelectScreen()
     } else if (eng.appState == APP_GAME) {
-        drawGameScene();
+        drawGameScene()
     } else {
-        drawScoresScreen();
-    };
-    syncHudWidgets();
-    void
-};
+        drawScoresScreen()
+    }
+    syncHudWidgets()
+}
 
 # ---- game loop driver ----------------------------------------------------------------------
 func tick(int token) void {
-    if (!alive || token != loopToken) { return; };
-    int now = time.millis();
-    int dt = if (lastTickMs == 0) then TICK_MS else (now - lastTickMs);
-    lastTickMs = now;
+    if (!alive || token != loopToken) { return }
+    let now = time.millis()
+    let dt = if lastTickMs == 0 then TICK_MS else now - lastTickMs
+    lastTickMs = now
 
-    eng.update(dt);
+    eng.update(dt)
     if (eng.wantExit) {
-        alive = false;
-        snd.stopAll();
-        ui.close();
-        return;
-    };
-    render();
-    async ticker.after(TICK_MS, token, tick);
-    void
-};
+        alive = false
+        snd.stopAll()
+        ui.close()
+        return
+    }
+    render()
+    async ticker.after(TICK_MS, token, tick)
+}
 
 func startLoop() void {
-    loopToken = loopToken + 1;
-    lastTickMs = time.millis();
-    async ticker.after(TICK_MS, loopToken, tick);
-    void
-};
+    loopToken += 1
+    lastTickMs = time.millis()
+    async ticker.after(TICK_MS, loopToken, tick)
+}
 
 # ---- event wiring --------------------------------------------------------------------------
 board.onResize(func(int w, int h) void {
     if (w > 40 && h > 40) {
-        cw = w;
-        ch = h;
-        render();
-    };
-    void
-});
+        cw = w
+        ch = h
+        render()
+    }
+})
 
 board.onTap(func(int tx, int ty) void {
     if (eng.appState == APP_MENU) {
-        if (ty >= sy(174) && ty <= sy(206)) {
-            eng.selectMenuItem(1);
-        } else {
-            eng.selectMenuItem(0);
-        };
-        render();
+        eng.selectMenuItem(if ty >= sy(174) && ty <= sy(206) then 1 else 0)
+        render()
     } else if (eng.appState == APP_STAGE_SELECT) {
         if (tx < cw / 3) {
-            eng.setDirInput(D_LEFT, true);
-            eng.setDirInput(D_LEFT, false);
+            eng.setDirInput(D_LEFT, true)
+            eng.setDirInput(D_LEFT, false)
         } else if (tx > (cw * 2) / 3) {
-            eng.setDirInput(D_RIGHT, true);
-            eng.setDirInput(D_RIGHT, false);
+            eng.setDirInput(D_RIGHT, true)
+            eng.setDirInput(D_RIGHT, false)
         } else {
-            eng.confirmAction();
-        };
-        render();
+            eng.confirmAction()
+        }
+        render()
     } else if (eng.appState == APP_SCORES || (eng.appState == APP_GAME && eng.gameState == G_PAUSE)) {
-        eng.confirmAction();
-        render();
-    };
-    void
-});
+        eng.confirmAction()
+        render()
+    }
+})
 
-btnUp.onPress(func() void { eng.setDirInput(D_UP, true); void }, func() void { eng.setDirInput(D_UP, false); void });
-btnDown.onPress(func() void { eng.setDirInput(D_DOWN, true); void }, func() void { eng.setDirInput(D_DOWN, false); void });
-btnLeft.onPress(func() void { eng.setDirInput(D_LEFT, true); void }, func() void { eng.setDirInput(D_LEFT, false); void });
-btnRight.onPress(func() void { eng.setDirInput(D_RIGHT, true); void }, func() void { eng.setDirInput(D_RIGHT, false); void });
-btnFire.onPress(func() void { eng.setFireInput(true); void }, func() void { eng.setFireInput(false); void });
+btnUp.onPress(func() void { eng.setDirInput(D_UP, true) }, func() void { eng.setDirInput(D_UP, false) })
+btnDown.onPress(func() void { eng.setDirInput(D_DOWN, true) }, func() void { eng.setDirInput(D_DOWN, false) })
+btnLeft.onPress(func() void { eng.setDirInput(D_LEFT, true) }, func() void { eng.setDirInput(D_LEFT, false) })
+btnRight.onPress(func() void { eng.setDirInput(D_RIGHT, true) }, func() void { eng.setDirInput(D_RIGHT, false) })
+btnFire.onPress(func() void { eng.setFireInput(true) }, func() void { eng.setFireInput(false) })
 
-btnNext.onClick(func() void { eng.skipToNextStage(); void });
+btnNext.onClick(func() void { eng.skipToNextStage() })
 
-sfxChip.onToggle(func(bool on) void {
-    snd.setEnabled(on);
-    void
-});
+sfxChip.onToggle(func(bool on) void { snd.setEnabled(on) })
 
 bar.action("Menu", icons.home(), func() void {
-    eng.enterMenu();
-    render();
-    void
-});
+    eng.enterMenu()
+    render()
+})
 
 bar.action("Pause", icons.pause(), func() void {
-    eng.togglePause();
-    render();
-    void
-});
+    eng.togglePause()
+    render()
+})
 
 func leave() void {
-    alive = false;
-    loopToken = loopToken + 1;
-    snd.stopAll();
-    ui.close();
-    void
-};
+    alive = false
+    loopToken += 1
+    snd.stopAll()
+    ui.close()
+}
 
-bar.onNav(leave);
+bar.onNav(leave)
 
 # ---- launch --------------------------------------------------------------------------------
-ui.open(root);
+ui.open(root)
 ui.onBack(func() void {
     if (eng.appState == APP_GAME || eng.appState == APP_STAGE_SELECT || eng.appState == APP_SCORES) {
-        eng.enterMenu();
-        render();
+        eng.enterMenu()
+        render()
     } else {
-        leave();
-    };
-    void
-});
-render();
-startLoop();
+        leave()
+    }
+})
+render()
+startLoop()

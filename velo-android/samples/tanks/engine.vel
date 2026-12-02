@@ -5,1747 +5,1451 @@
 #   - Status bar:  416..464 × 0..416 (3 × 26 tiles)
 # All speeds are in virtual pixels per millisecond, matching `appconfig.h`.
 
-import "std/random";
-import "sprites";
+import "std/random"
+import "sprites"
 
 # ---- directions (matching direction.h) -----------------------------------------------------
-int D_UP = 0;
-int D_RIGHT = 1;
-int D_DOWN = 2;
-int D_LEFT = 3;
+let D_UP = 0
+let D_RIGHT = 1
+let D_DOWN = 2
+let D_LEFT = 3
 
 # ---- tile types ----------------------------------------------------------------------------
-int TILE_EMPTY = 0;
-int TILE_BRICK = 1;
-int TILE_STONE = 2;
-int TILE_WATER = 3;
-int TILE_BUSH = 4;
-int TILE_ICE = 5;
+let TILE_EMPTY = 0
+let TILE_BRICK = 1
+let TILE_STONE = 2
+let TILE_WATER = 3
+let TILE_BUSH = 4
+let TILE_ICE = 5
 
 # ---- tank lifecycle states -----------------------------------------------------------------
-int T_INACTIVE = 0;
-int T_CREATING = 1;
-int T_ALIVE = 2;
-int T_DESTROYED = 3;
+let T_INACTIVE = 0
+let T_CREATING = 1
+let T_ALIVE = 2
+let T_DESTROYED = 3
 
 # ---- eagle states --------------------------------------------------------------------------
-int EAGLE_ALIVE = 0;
-int EAGLE_DESTROYING = 1;
-int EAGLE_FLAG = 2;
+let EAGLE_ALIVE = 0
+let EAGLE_DESTROYING = 1
+let EAGLE_FLAG = 2
 
 # ---- bonus types (matching texture.png order 0..7) -----------------------------------------
-int B_GRENADE = 0;
-int B_HELMET = 1;
-int B_CLOCK = 2;
-int B_SHOVEL = 3;
-int B_TANK = 4;
-int B_STAR = 5;
-int B_GUN = 6;
-int B_BOAT = 7;
+let B_GRENADE = 0
+let B_HELMET = 1
+let B_CLOCK = 2
+let B_SHOVEL = 3
+let B_TANK = 4
+let B_STAR = 5
+let B_GUN = 6
+let B_BOAT = 7
 
 # ---- app states & sub-states ---------------------------------------------------------------
-int APP_MENU = 0;
-int APP_STAGE_SELECT = 1;
-int APP_GAME = 2;
-int APP_SCORES = 3;
+let APP_MENU = 0
+let APP_STAGE_SELECT = 1
+let APP_GAME = 2
+let APP_SCORES = 3
 
-int G_STARTING = 0;
-int G_PLAYING = 1;
-int G_STAGE_ENDING = 2;
-int G_PAUSE = 3;
-int G_GAME_OVER = 4;
+let G_STARTING = 0
+let G_PLAYING = 1
+let G_STAGE_ENDING = 2
+let G_PAUSE = 3
+let G_GAME_OVER = 4
 
-int S_COUNTING = 0;
-int S_IDLE = 1;
-int S_HIGHSCORE = 2;
+let S_COUNTING = 0
+let S_IDLE = 1
+let S_HIGHSCORE = 2
 
 # ---- world & timing constants (matching appconfig.h & spriteconfig.cpp) --------------------
-int MAP_COLS = 26;
-int MAP_ROWS = 26;
-int TILE_SZ = 16;
-int MAP_W = 416;
-int MAP_H = 416;
-int STATUS_W = 48;
-int SCREEN_W = 464;
-int SCREEN_H = 416;
+let MAP_COLS = 26
+let MAP_ROWS = 26
+let MAP_TILES = 676
+let TILE_SZ = 16
+let MAP_W = 416
+let MAP_H = 416
+let STATUS_W = 48
+let SCREEN_W = 464
+let SCREEN_H = 416
 
-int STAGES_COUNT = 35;
-int ENEMIES_TOTAL = 20;
-int MAX_ENEMIES = 4;
-int MAX_BULLETS = 16;
-int MAX_BONUSES = 8;
+let STAGES_COUNT = 35
+let ENEMIES_TOTAL = 20
+let MAX_ENEMIES = 4
+let MAX_BULLETS = 16
+let MAX_BONUSES = 8
 
-int SLIP_TIME = 380;
-int NEW_ENEMY_COOLDOWN = 500;
-int PLAYER_BULLET_BASE = 2;
-int BONUS_SHOW_TIME = 10000;
-int BONUS_BLINK_TIME = 350;
-int TANK_SHIELD_TIME = 10000;
-int TANK_FROZEN_TIME = 8000;
-int PROTECT_EAGLE_TIME = 15000;
-int PLAYER_RELOAD_TIME = 120;
-int STAGE_START_TIME = 3200;
-int STAGE_END_TIME = 5000;
-int SCORE_COUNT_TIME = 100;
-int SCORE_IDLE_TIME = 5000;
-int HIGHSCORE_TIME = 5200;
-int MIN_HIGHSCORE = 2000;
+let SLIP_TIME = 380
+let NEW_ENEMY_COOLDOWN = 500
+let PLAYER_BULLET_BASE = 2
+let BONUS_SHOW_TIME = 10000
+let BONUS_BLINK_TIME = 350
+let TANK_SHIELD_TIME = 10000
+let TANK_FROZEN_TIME = 8000
+let PROTECT_EAGLE_TIME = 15000
+let PLAYER_RELOAD_TIME = 120
+let STAGE_START_TIME = 3200
+let STAGE_END_TIME = 5000
+let SCORE_COUNT_TIME = 100
+let SCORE_IDLE_TIME = 5000
+let HIGHSCORE_TIME = 5200
+let MIN_HIGHSCORE = 2000
 
-float TANK_SPEED = 0.08;
-float BULLET_SPEED = 0.23;
-float GAMEOVER_SPEED = 0.13;
+let TANK_SPEED = 0.08
+let BULLET_SPEED = 0.23
+let GAMEOVER_SPEED = 0.13
 
-func iabs(int v) int { return if (v < 0) then 0 - v else v; };
-func imin(int a, int b) int { return if (a < b) then a else b; };
-func imax(int a, int b) int { return if (a > b) then a else b; };
+func iabs(int v) int { return if v < 0 then 0 - v else v }
+func imin(int a, int b) int { return if a < b then a else b }
+func imax(int a, int b) int { return if a > b then a else b }
+func dirDx(int d) int { return when d { 1 -> 1  3 -> -1  else -> 0 } }
+func dirDy(int d) int { return when d { 0 -> -1  2 -> 1  else -> 0 } }
 
 class GameEngine(Assets assets, SoundBank sounds, Random rng) {
     # ---- top-level state -------------------------------------------------------------------
-    int appState = 0;
-    int gameState = 0;
-    int scoreState = 0;
+    int appState = APP_MENU
+    int gameState = G_STARTING
+    int scoreState = S_COUNTING
 
-    int menuIndex = 0;      # 0 = Start, 1 = Exit
-    int selectedStage = 1;
-    int currentStage = 1;
-    int highScore = 2000;
-    bool wantExit = false;
+    int menuIndex = 0      # 0 = Start, 1 = Exit
+    int selectedStage = 1
+    int currentStage = 1
+    int highScore = MIN_HIGHSCORE
+    bool wantExit = false
 
     # timers for transitions & animations
-    int stateTimer = 0;
-    float gameOverY = 416.0;
-    bool stageEndingGameOver = false;
-    int scoreCounter = 0;
-    int scoreTickTimer = 0;
-    int previewAnimTimer = 0;
-    int previewFrame = 0;
+    int stateTimer = 0
+    float gameOverY = 416.0
+    bool stageEndingGameOver = false
+    int scoreCounter = 0
+    int scoreTickTimer = 0
+    int previewAnimTimer = 0
+    int previewFrame = 0
 
     # ---- stage map (26 x 26) ---------------------------------------------------------------
-    array[int] tileType = new array[int](676);
-    array[int] brickHits = new array[int](676);
-    array[int] brickCode = new array[int](676);
-    array[int] tileCX = new array[int](676);
-    array[int] tileCY = new array[int](676);
-    array[int] tileCW = new array[int](676);
-    array[int] tileCH = new array[int](676);
+    array[int] tileType = new array[int](MAP_TILES)
+    array[int] brickHits = new array[int](MAP_TILES)
+    array[int] brickCode = new array[int](MAP_TILES)
+    array[int] tileCX = new array[int](MAP_TILES)
+    array[int] tileCY = new array[int](MAP_TILES)
+    array[int] tileCW = new array[int](MAP_TILES)
+    array[int] tileCH = new array[int](MAP_TILES)
 
-    int waterTimer = 0;
-    int waterFrame = 0;
+    int waterTimer = 0
+    int waterFrame = 0
 
-    int eagleState = 0;
-    int eagleFrame = 0;
-    int eagleAnimTimer = 0;
-    bool eagleProtected = false;
-    int eagleProtectTimer = 0;
-    int eagleWallKind = 1;
+    int eagleState = EAGLE_ALIVE
+    int eagleFrame = 0
+    int eagleAnimTimer = 0
+    bool eagleProtected = false
+    int eagleProtectTimer = 0
+    int eagleWallKind = TILE_BRICK
 
     # ---- player 1 state --------------------------------------------------------------------
-    int pState = 0;
-    float pX = 128.0;
-    float pY = 384.0;
-    float pSpeed = 0.0;
-    float pMaxSpeed = 0.08;
-    int pDir = 0;
-    int pMoveDir = 0;
-    bool pBlocked = false;
-    int pLives = 10;
-    int pStars = 0;
-    int pBulletMax = 2;
-    int pScore = 0;
-    int pFireTimer = 0;
-    int pFrame = 0;
-    int pAnimTimer = 0;
-    int pShieldTimer = 0;
-    int pShieldFrame = 0;
-    int pShieldAnimTimer = 0;
-    bool pHasBoat = false;
-    bool pOnIce = false;
-    int pSlipTimer = 0;
+    int pState = T_INACTIVE
+    float pX = 128.0
+    float pY = 384.0
+    float pSpeed = 0.0
+    float pMaxSpeed = TANK_SPEED
+    int pDir = D_UP
+    int pMoveDir = D_UP
+    bool pBlocked = false
+    int pLives = 10
+    int pStars = 0
+    int pBulletMax = PLAYER_BULLET_BASE
+    int pScore = 0
+    int pFireTimer = 0
+    int pFrame = 0
+    int pAnimTimer = 0
+    int pShieldTimer = 0
+    int pShieldFrame = 0
+    int pShieldAnimTimer = 0
+    bool pHasBoat = false
+    bool pOnIce = false
+    int pSlipTimer = 0
 
     # player input state
-    bool inUp = false;
-    bool inDown = false;
-    bool inLeft = false;
-    bool inRight = false;
-    bool inFire = false;
-    int lastDir = 0;
+    bool inUp = false
+    bool inDown = false
+    bool inLeft = false
+    bool inRight = false
+    bool inFire = false
+    int lastDir = D_UP
 
     # ---- enemies (fixed pool of 4 active slots) --------------------------------------------
-    int enemiesToKill = 20;
-    int enemySpawnTimer = 0;
-    int enemySpawnSlot = 0;
+    int enemiesToKill = ENEMIES_TOTAL
+    int enemySpawnTimer = 0
+    int enemySpawnSlot = 0
 
-    array[int] eState = new array[int](4);
-    array[int] eKind = new array[int](4);
-    array[float] eX = new array[float](4);
-    array[float] eY = new array[float](4);
-    array[float] eSpeed = new array[float](4);
-    array[float] eMaxSpeed = new array[float](4);
-    array[int] eDir = new array[int](4);
-    array[int] eMoveDir = new array[int](4);
-    array[bool] eBlocked = new array[bool](4);
-    array[int] eArmor = new array[int](4);
-    array[bool] eBonus = new array[bool](4);
-    array[int] eFrame = new array[int](4);
-    array[int] eAnimTimer = new array[int](4);
-    array[int] eDirTimer = new array[int](4);
-    array[int] eKeepDirTime = new array[int](4);
-    array[int] eSpeedTimer = new array[int](4);
-    array[int] eTryGoTime = new array[int](4);
-    array[int] eFireTimer = new array[int](4);
-    array[int] eReloadTime = new array[int](4);
-    array[int] eFrozenTimer = new array[int](4);
-    array[bool] eOnIce = new array[bool](4);
-    array[int] eSlipTimer = new array[int](4);
+    array[int] eState = new array[int](MAX_ENEMIES)
+    array[int] eKind = new array[int](MAX_ENEMIES)
+    array[float] eX = new array[float](MAX_ENEMIES)
+    array[float] eY = new array[float](MAX_ENEMIES)
+    array[float] eSpeed = new array[float](MAX_ENEMIES)
+    array[float] eMaxSpeed = new array[float](MAX_ENEMIES)
+    array[int] eDir = new array[int](MAX_ENEMIES)
+    array[int] eMoveDir = new array[int](MAX_ENEMIES)
+    array[bool] eBlocked = new array[bool](MAX_ENEMIES)
+    array[int] eArmor = new array[int](MAX_ENEMIES)
+    array[bool] eBonus = new array[bool](MAX_ENEMIES)
+    array[int] eFrame = new array[int](MAX_ENEMIES)
+    array[int] eAnimTimer = new array[int](MAX_ENEMIES)
+    array[int] eDirTimer = new array[int](MAX_ENEMIES)
+    array[int] eKeepDirTime = new array[int](MAX_ENEMIES)
+    array[int] eSpeedTimer = new array[int](MAX_ENEMIES)
+    array[int] eTryGoTime = new array[int](MAX_ENEMIES)
+    array[int] eFireTimer = new array[int](MAX_ENEMIES)
+    array[int] eReloadTime = new array[int](MAX_ENEMIES)
+    array[int] eFrozenTimer = new array[int](MAX_ENEMIES)
+    array[bool] eOnIce = new array[bool](MAX_ENEMIES)
+    array[int] eSlipTimer = new array[int](MAX_ENEMIES)
 
     # ---- bullets (pool of 16: owner == -1 is player, 0..3 is enemy slot) -------------------
-    array[bool] bActive = new array[bool](16);
-    array[int] bOwner = new array[int](16);
-    array[float] bX = new array[float](16);
-    array[float] bY = new array[float](16);
-    array[int] bDir = new array[int](16);
-    array[float] bSpeed = new array[float](16);
-    array[bool] bStrong = new array[bool](16);
-    array[bool] bExploding = new array[bool](16);
-    array[int] bExpX = new array[int](16);
-    array[int] bExpY = new array[int](16);
-    array[int] bFrame = new array[int](16);
-    array[int] bAnimTimer = new array[int](16);
+    array[bool] bActive = new array[bool](MAX_BULLETS)
+    array[int] bOwner = new array[int](MAX_BULLETS)
+    array[float] bX = new array[float](MAX_BULLETS)
+    array[float] bY = new array[float](MAX_BULLETS)
+    array[int] bDir = new array[int](MAX_BULLETS)
+    array[float] bSpeed = new array[float](MAX_BULLETS)
+    array[bool] bStrong = new array[bool](MAX_BULLETS)
+    array[bool] bExploding = new array[bool](MAX_BULLETS)
+    array[int] bExpX = new array[int](MAX_BULLETS)
+    array[int] bExpY = new array[int](MAX_BULLETS)
+    array[int] bFrame = new array[int](MAX_BULLETS)
+    array[int] bAnimTimer = new array[int](MAX_BULLETS)
 
     # ---- bonuses (pool of 8) ---------------------------------------------------------------
-    array[bool] bonActive = new array[bool](8);
-    array[int] bonKind = new array[int](8);
-    array[int] bonX = new array[int](8);
-    array[int] bonY = new array[int](8);
-    array[int] bonTimer = new array[int](8);
-    array[bool] bonShow = new array[bool](8);
+    array[bool] bonActive = new array[bool](MAX_BONUSES)
+    array[int] bonKind = new array[int](MAX_BONUSES)
+    array[int] bonX = new array[int](MAX_BONUSES)
+    array[int] bonY = new array[int](MAX_BONUSES)
+    array[int] bonTimer = new array[int](MAX_BONUSES)
+    array[bool] bonShow = new array[bool](MAX_BONUSES)
 
     # scratch intersection result (avoids per-check allocations)
-    int ix = 0;
-    int iy = 0;
-    int iw = 0;
-    int ih = 0;
+    int ix = 0
+    int iy = 0
+    int iw = 0
+    int ih = 0
 
     # ---- low-level helpers -----------------------------------------------------------------
     func intersect(int x1, int y1, int w1, int h1, int x2, int y2, int w2, int h2) bool {
-        int rx = imax(x1, x2);
-        int ry = imax(y1, y2);
-        int rw = imin(x1 + w1, x2 + w2) - rx;
-        int rh = imin(y1 + h1, y2 + h2) - ry;
+        let rx = imax(x1, x2)
+        let ry = imax(y1, y2)
+        let rw = imin(x1 + w1, x2 + w2) - rx
+        let rh = imin(y1 + h1, y2 + h2) - ry
         if (rw > 0 && rh > 0) {
-            ix = rx;
-            iy = ry;
-            iw = rw;
-            ih = rh;
-            return true;
-        };
-        return false;
-    };
+            ix = rx
+            iy = ry
+            iw = rw
+            ih = rh
+            return true
+        }
+        return false
+    }
 
     func randFloat() float {
-        return rng.nextIntBound(10000).float() / 10000.0;
-    };
+        return rng.nextIntBound(10000) / 10000.0
+    }
 
     func clearInputs() void {
-        inUp = false;
-        inDown = false;
-        inLeft = false;
-        inRight = false;
-        inFire = false;
-        void
-    };
+        inUp = false
+        inDown = false
+        inLeft = false
+        inRight = false
+        inFire = false
+    }
 
     func clearEntities() void {
-        int i = 0;
-        while (i < MAX_ENEMIES) {
-            eState[i] = T_INACTIVE;
-            eFrozenTimer[i] = 0;
-            eOnIce[i] = false;
-            eSlipTimer[i] = 0;
-            i = i + 1;
-        };
-        i = 0;
-        while (i < MAX_BULLETS) {
-            bActive[i] = false;
-            i = i + 1;
-        };
-        i = 0;
-        while (i < MAX_BONUSES) {
-            bonActive[i] = false;
-            i = i + 1;
-        };
-        void
-    };
+        for i in 0..MAX_ENEMIES {
+            eState[i] = T_INACTIVE
+            eFrozenTimer[i] = 0
+            eOnIce[i] = false
+            eSlipTimer[i] = 0
+        }
+        for i in 0..MAX_BULLETS { bActive[i] = false }
+        for i in 0..MAX_BONUSES { bonActive[i] = false }
+    }
 
     # ---- stage map & bricks ----------------------------------------------------------------
     func setTile(int col, int row, int kind) void {
-        int idx = row * MAP_COLS + col;
-        tileType[idx] = kind;
-        brickHits[idx] = 0;
-        brickCode[idx] = 0;
-        tileCX[idx] = col * TILE_SZ;
-        tileCY[idx] = row * TILE_SZ;
-        tileCW[idx] = TILE_SZ;
-        tileCH[idx] = TILE_SZ;
-        void
-    };
+        let idx = row * MAP_COLS + col
+        tileType[idx] = kind
+        brickHits[idx] = 0
+        brickCode[idx] = 0
+        tileCX[idx] = col * TILE_SZ
+        tileCY[idx] = row * TILE_SZ
+        tileCW[idx] = TILE_SZ
+        tileCH[idx] = TILE_SZ
+    }
 
     func loadStage(int stageNum) void {
-        int num = ((stageNum - 1) % STAGES_COUNT) + 1;
-        if (num < 1) { num = 1; };
-        str raw = assets.readText("stages/".con(num.str()));
+        int num = ((stageNum - 1) % STAGES_COUNT) + 1
+        if (num < 1) { num = 1 }
+        let raw = assets.readText("stages/$num")
 
-        int i = 0;
-        while (i < 676) {
-            tileType[i] = TILE_EMPTY;
-            brickHits[i] = 0;
-            brickCode[i] = 0;
-            i = i + 1;
-        };
+        for i in 0..MAP_TILES {
+            tileType[i] = TILE_EMPTY
+            brickHits[i] = 0
+            brickCode[i] = 0
+        }
 
-        int row = 0;
-        int col = 0;
-        int pos = 0;
-        int n = raw.len();
-        while (pos < n && row < MAP_ROWS) {
-            int ch = raw[pos];
+        int row = 0
+        int col = 0
+        let n = raw.len()
+        for pos in 0..n {
+            if (row >= MAP_ROWS) { break }
+            let ch = raw[pos]
             if (ch == 10) {
-                row = row + 1;
-                col = 0;
+                row += 1
+                col = 0
             } else if (ch != 13) {
                 if (col < MAP_COLS) {
-                    bool isEagle = col >= 12 && col < 14 && row >= 24 && row < 26;
+                    let isEagle = col >= 12 && col < 14 && row >= 24 && row < 26
                     if (!isEagle) {
-                        if (ch == 35) { setTile(col, row, TILE_BRICK); }
-                        else if (ch == 64) { setTile(col, row, TILE_STONE); }
-                        else if (ch == 37) { setTile(col, row, TILE_BUSH); }
-                        else if (ch == 126) { setTile(col, row, TILE_WATER); }
-                        else if (ch == 45) { setTile(col, row, TILE_ICE); };
-                    };
-                };
-                col = col + 1;
-            };
-            pos = pos + 1;
-        };
+                        let kind = when ch {
+                            35  -> TILE_BRICK   # '#'
+                            64  -> TILE_STONE   # '@'
+                            37  -> TILE_BUSH    # '%'
+                            126 -> TILE_WATER   # '~'
+                            45  -> TILE_ICE     # '-'
+                            else -> TILE_EMPTY
+                        }
+                        if (kind != TILE_EMPTY) { setTile(col, row, kind) }
+                    }
+                }
+                col += 1
+            }
+        }
 
-        eagleState = EAGLE_ALIVE;
-        eagleFrame = 0;
-        eagleAnimTimer = 0;
-        eagleProtected = false;
-        eagleProtectTimer = 0;
-        eagleWallKind = 1;
-        waterTimer = 0;
-        waterFrame = 0;
-        void
-    };
+        eagleState = EAGLE_ALIVE
+        eagleFrame = 0
+        eagleAnimTimer = 0
+        eagleProtected = false
+        eagleProtectTimer = 0
+        eagleWallKind = TILE_BRICK
+        waterTimer = 0
+        waterFrame = 0
+    }
 
     func setEagleWalls(int kind) void {
-        eagleWallKind = kind;
-        setTile(11, 25, kind);
-        setTile(11, 24, kind);
-        setTile(11, 23, kind);
-        setTile(14, 25, kind);
-        setTile(14, 24, kind);
-        setTile(14, 23, kind);
-        setTile(12, 23, kind);
-        setTile(13, 23, kind);
-        void
-    };
+        eagleWallKind = kind
+        setTile(11, 25, kind)
+        setTile(11, 24, kind)
+        setTile(11, 23, kind)
+        setTile(14, 25, kind)
+        setTile(14, 24, kind)
+        setTile(14, 23, kind)
+        setTile(12, 23, kind)
+        setTile(13, 23, kind)
+    }
 
     func startEagleProtection() void {
-        eagleProtected = true;
-        eagleProtectTimer = 0;
-        setEagleWalls(TILE_STONE);
-        void
-    };
+        eagleProtected = true
+        eagleProtectTimer = 0
+        setEagleWalls(TILE_STONE)
+    }
 
     func destroyEagle() void {
-        if (eagleState != EAGLE_ALIVE) { return; };
-        eagleState = EAGLE_DESTROYING;
-        eagleFrame = 0;
-        eagleAnimTimer = 0;
-        void
-    };
+        if (eagleState != EAGLE_ALIVE) { return }
+        eagleState = EAGLE_DESTROYING
+        eagleFrame = 0
+        eagleAnimTimer = 0
+    }
 
     # Exact 9-state brick quadrant destruction from brick.cpp
     func hitBrick(int idx, int bd) void {
-        int hits = brickHits[idx] + 1;
-        brickHits[idx] = hits;
-        int code = brickCode[idx];
+        let hits = brickHits[idx] + 1
+        brickHits[idx] = hits
+        int code = brickCode[idx]
         if (hits == 1) {
-            code = bd + 1;
+            code = bd + 1
         } else if (hits == 2) {
-            int sumSq = (code - 1) * (code - 1) + bd * bd;
-            if (sumSq % 2 == 1) {
-                code = (sumSq + 19) / 4;
-            } else {
-                code = 9;
-            };
+            let sumSq = (code - 1) * (code - 1) + bd * bd
+            code = if sumSq % 2 == 1 then (sumSq + 19) / 4 else 9
         } else {
-            code = 9;
-        };
-        brickCode[idx] = code;
+            code = 9
+        }
+        brickCode[idx] = code
         if (code >= 9) {
-            tileType[idx] = TILE_EMPTY;
-            return;
-        };
-        int tx = (idx % MAP_COLS) * TILE_SZ;
-        int ty = (idx / MAP_COLS) * TILE_SZ;
-        if (code == 1) { tileCX[idx] = tx;     tileCY[idx] = ty;     tileCW[idx] = 16; tileCH[idx] = 8; }
-        else if (code == 2) { tileCX[idx] = tx + 8; tileCY[idx] = ty;     tileCW[idx] = 8;  tileCH[idx] = 16; }
-        else if (code == 3) { tileCX[idx] = tx;     tileCY[idx] = ty + 8; tileCW[idx] = 16; tileCH[idx] = 8; }
-        else if (code == 4) { tileCX[idx] = tx;     tileCY[idx] = ty;     tileCW[idx] = 8;  tileCH[idx] = 16; }
-        else if (code == 5) { tileCX[idx] = tx + 8; tileCY[idx] = ty;     tileCW[idx] = 8;  tileCH[idx] = 8; }
-        else if (code == 6) { tileCX[idx] = tx + 8; tileCY[idx] = ty + 8; tileCW[idx] = 8;  tileCH[idx] = 8; }
-        else if (code == 7) { tileCX[idx] = tx;     tileCY[idx] = ty;     tileCW[idx] = 8;  tileCH[idx] = 8; }
-        else if (code == 8) { tileCX[idx] = tx;     tileCY[idx] = ty + 8; tileCW[idx] = 8;  tileCH[idx] = 8; };
-        void
-    };
+            tileType[idx] = TILE_EMPTY
+            return
+        }
+        let tx = (idx % MAP_COLS) * TILE_SZ
+        let ty = (idx / MAP_COLS) * TILE_SZ
+        tileCX[idx] = tx + when code { 2 -> 8  5 -> 8  6 -> 8  else -> 0 }
+        tileCY[idx] = ty + when code { 3 -> 8  6 -> 8  8 -> 8  else -> 0 }
+        tileCW[idx] = when code { 1 -> 16  3 -> 16  else -> 8 }
+        tileCH[idx] = when code { 2 -> 16  4 -> 16  else -> 8 }
+    }
 
     # ---- player management -----------------------------------------------------------------
     func spawnPlayer(bool shortShield) void {
-        pState = T_CREATING;
-        pX = 128.0;
-        pY = 384.0;
-        pSpeed = 0.0;
-        pDir = D_UP;
-        pMoveDir = D_UP;
-        pBlocked = false;
-        pFrame = 0;
-        pAnimTimer = 0;
-        pFireTimer = PLAYER_RELOAD_TIME;
-        pOnIce = false;
-        pSlipTimer = 0;
-        pShieldTimer = if (shortShield) then (TANK_SHIELD_TIME / 2) else TANK_SHIELD_TIME;
-        pShieldFrame = 0;
-        pShieldAnimTimer = 0;
-        int i = 0;
-        while (i < MAX_BULLETS) {
-            if (bActive[i] && bOwner[i] == -1) { bActive[i] = false; };
-            i = i + 1;
-        };
-        void
-    };
+        pState = T_CREATING
+        pX = 128.0
+        pY = 384.0
+        pSpeed = 0.0
+        pDir = D_UP
+        pMoveDir = D_UP
+        pBlocked = false
+        pFrame = 0
+        pAnimTimer = 0
+        pFireTimer = PLAYER_RELOAD_TIME
+        pOnIce = false
+        pSlipTimer = 0
+        pShieldTimer = if shortShield then TANK_SHIELD_TIME / 2 else TANK_SHIELD_TIME
+        pShieldFrame = 0
+        pShieldAnimTimer = 0
+        for i in 0..MAX_BULLETS {
+            if (bActive[i] && bOwner[i] == -1) { bActive[i] = false }
+        }
+    }
 
     func changePlayerStars(int delta) void {
-        pStars = pStars + delta;
-        if (pStars > 3) { pStars = 3; };
-        if (pStars < 0) { pStars = 0; };
+        pStars = clampRange(pStars + delta, 0, 3)
         if (pStars >= 2 && delta > 0) {
-            pBulletMax = pBulletMax + 1;
-            if (pBulletMax > 4) { pBulletMax = 4; };
+            pBulletMax = imin(pBulletMax + 1, 4)
         } else if (delta < 0) {
-            pBulletMax = PLAYER_BULLET_BASE;
-        };
-        if (pStars > 0) {
-            pMaxSpeed = TANK_SPEED * 1.3;
-        } else {
-            pMaxSpeed = TANK_SPEED;
-        };
-        void
-    };
+            pBulletMax = PLAYER_BULLET_BASE
+        }
+        pMaxSpeed = if pStars > 0 then TANK_SPEED * 1.3 else TANK_SPEED
+    }
 
     func hitPlayer() void {
-        if (pState != T_ALIVE) { return; };
-        if (pShieldTimer > 0) { return; };
+        if (pState != T_ALIVE || pShieldTimer > 0) { return }
         if (pHasBoat) {
-            pHasBoat = false;
-            return;
-        };
+            pHasBoat = false
+            return
+        }
         if (pStars == 3) {
-            changePlayerStars(-1);
-            sounds.play(SND_PLAYER_HIT);
+            changePlayerStars(-1)
+            sounds.play(SND_PLAYER_HIT)
         } else {
-            changePlayerStars(-3);
-            pState = T_DESTROYED;
-            pSpeed = 0.0;
-            pBlocked = true;
-            pFrame = 0;
-            pAnimTimer = 0;
-            sounds.play(SND_PLAYER_DESTROYED);
-        };
-        void
-    };
+            changePlayerStars(-3)
+            pState = T_DESTROYED
+            pSpeed = 0.0
+            pBlocked = true
+            pFrame = 0
+            pAnimTimer = 0
+            sounds.play(SND_PLAYER_DESTROYED)
+        }
+    }
 
     # ---- bullets ---------------------------------------------------------------------------
     func countBullets(int owner) int {
-        int c = 0;
-        int i = 0;
-        while (i < MAX_BULLETS) {
-            if (bActive[i] && bOwner[i] == owner) { c = c + 1; };
-            i = i + 1;
-        };
-        return c;
-    };
+        int c = 0
+        for i in 0..MAX_BULLETS {
+            if (bActive[i] && bOwner[i] == owner) { c += 1 }
+        }
+        return c
+    }
 
     func spawnBullet(int owner, float tx, float ty, int dir, float spd, bool strong) bool {
-        int slot = -1;
-        int i = 0;
-        while (i < MAX_BULLETS) {
-            if (!bActive[i]) {
-                slot = i;
-                i = MAX_BULLETS;
-            };
-            i = i + 1;
-        };
-        if (slot < 0) { return false; };
+        int slot = -1
+        for i in 0..MAX_BULLETS {
+            if (!bActive[i]) { slot = i; break }
+        }
+        if (slot < 0) { return false }
 
-        float cx = tx + 16.0;
-        float cy = ty + 16.0;
-        float bx = cx - 4.0;
-        float by = cy - 4.0;
-        if (dir == D_UP) { bx = cx - 4.0; by = cy - 8.0; }
-        else if (dir == D_RIGHT) { bx = cx + 8.0; by = cy - 4.0; }
-        else if (dir == D_DOWN) { bx = cx - 4.0; by = cy + 8.0; }
-        else { bx = cx - 8.0; by = cy - 4.0; };
-
-        bActive[slot] = true;
-        bOwner[slot] = owner;
-        bX[slot] = bx;
-        bY[slot] = by;
-        bDir[slot] = dir;
-        bSpeed[slot] = spd;
-        bStrong[slot] = strong;
-        bExploding[slot] = false;
-        bFrame[slot] = 0;
-        bAnimTimer[slot] = 0;
-        return true;
-    };
+        let cx = tx + 16.0
+        let cy = ty + 16.0
+        bActive[slot] = true
+        bOwner[slot] = owner
+        bX[slot] = cx + when dir { 1 -> 8.0  3 -> -8.0  else -> -4.0 }
+        bY[slot] = cy + when dir { 0 -> -8.0  2 -> 8.0  else -> -4.0 }
+        bDir[slot] = dir
+        bSpeed[slot] = spd
+        bStrong[slot] = strong
+        bExploding[slot] = false
+        bFrame[slot] = 0
+        bAnimTimer[slot] = 0
+        return true
+    }
 
     func explodeBullet(int slot) void {
-        if (!bActive[slot] || bExploding[slot]) { return; };
-        bExploding[slot] = true;
-        bSpeed[slot] = 0.0;
-        bFrame[slot] = 0;
-        bAnimTimer[slot] = 0;
-        int bx = bX[slot].int();
-        int by = bY[slot].int();
-        int dir = bDir[slot];
-        if (dir == D_UP) { bExpX[slot] = bx - 12; bExpY[slot] = by - 16; }
-        else if (dir == D_RIGHT) { bExpX[slot] = bx - 8; bExpY[slot] = by - 12; }
-        else if (dir == D_DOWN) { bExpX[slot] = bx - 12; bExpY[slot] = by - 8; }
-        else { bExpX[slot] = bx - 16; bExpY[slot] = by - 12; };
-        void
-    };
+        if (!bActive[slot] || bExploding[slot]) { return }
+        bExploding[slot] = true
+        bSpeed[slot] = 0.0
+        bFrame[slot] = 0
+        bAnimTimer[slot] = 0
+        let dir = bDir[slot]
+        bExpX[slot] = bX[slot].int() - 12 + dirDx(dir) * 4
+        bExpY[slot] = bY[slot].int() - 12 + dirDy(dir) * 4
+    }
 
     # ---- bonuses & enemies -----------------------------------------------------------------
     func spawnBonus() void {
-        int slot = -1;
-        int i = 0;
-        while (i < MAX_BONUSES) {
-            if (!bonActive[i]) {
-                slot = i;
-                i = MAX_BONUSES;
-            };
-            i = i + 1;
-        };
-        if (slot < 0) { slot = 0; };
+        int slot = 0
+        for i in 0..MAX_BONUSES {
+            if (!bonActive[i]) { slot = i; break }
+        }
 
-        int bx = 0;
-        int by = 0;
-        int tries = 0;
-        bool overlapsEagle = true;
-        while (overlapsEagle && tries < 40) {
-            bx = rng.nextIntBound(MAP_W - 2 * TILE_SZ);
-            by = rng.nextIntBound(MAP_H - 2 * TILE_SZ);
-            overlapsEagle = intersect(bx, by, 32, 32, 12 * TILE_SZ, 24 * TILE_SZ, 32, 32);
-            tries = tries + 1;
-        };
-        bonActive[slot] = true;
-        bonKind[slot] = rng.nextIntBound(8);
-        bonX[slot] = bx;
-        bonY[slot] = by;
-        bonTimer[slot] = 0;
-        bonShow[slot] = true;
-        sounds.play(SND_BONUS_APPEARED);
-        void
-    };
+        int bx = 0
+        int by = 0
+        for tries in 0..40 {
+            bx = rng.nextIntBound(MAP_W - 2 * TILE_SZ)
+            by = rng.nextIntBound(MAP_H - 2 * TILE_SZ)
+            if (!intersect(bx, by, 32, 32, 12 * TILE_SZ, 24 * TILE_SZ, 32, 32)) { break }
+        }
+        bonActive[slot] = true
+        bonKind[slot] = rng.nextIntBound(8)
+        bonX[slot] = bx
+        bonY[slot] = by
+        bonTimer[slot] = 0
+        bonShow[slot] = true
+        sounds.play(SND_BONUS_APPEARED)
+    }
 
     func activeEnemyCount() int {
-        int c = 0;
-        int i = 0;
-        while (i < MAX_ENEMIES) {
-            if (eState[i] != T_INACTIVE) { c = c + 1; };
-            i = i + 1;
-        };
-        return c;
-    };
+        int c = 0
+        for i in 0..MAX_ENEMIES {
+            if (eState[i] != T_INACTIVE) { c += 1 }
+        }
+        return c
+    }
+
+    func destroyEnemy(int idx, int points) void {
+        eArmor[idx] = 0
+        eState[idx] = T_DESTROYED
+        eSpeed[idx] = 0.0
+        eBlocked[idx] = true
+        eFrame[idx] = 0
+        eAnimTimer[idx] = 0
+        enemiesToKill -= 1
+        pScore += points
+        sounds.play(SND_ENEMY_DESTROYED)
+    }
 
     func hitEnemy(int idx, bool fromGrenade) void {
-        if (eState[idx] != T_ALIVE) { return; };
+        if (eState[idx] != T_ALIVE) { return }
         if (fromGrenade) {
-            eArmor[idx] = 0;
-            eState[idx] = T_DESTROYED;
-            eSpeed[idx] = 0.0;
-            eBlocked[idx] = true;
-            eFrame[idx] = 0;
-            eAnimTimer[idx] = 0;
-            enemiesToKill = enemiesToKill - 1;
-            pScore = pScore + 200;
-            sounds.play(SND_ENEMY_DESTROYED);
-            return;
-        };
+            destroyEnemy(idx, 200)
+            return
+        }
         if (eBonus[idx]) {
-            eBonus[idx] = false;
-            spawnBonus();
-        };
+            eBonus[idx] = false
+            spawnBonus()
+        }
         if (eArmor[idx] <= 1) {
-            eArmor[idx] = 0;
-            eState[idx] = T_DESTROYED;
-            eSpeed[idx] = 0.0;
-            eBlocked[idx] = true;
-            eFrame[idx] = 0;
-            eAnimTimer[idx] = 0;
-            enemiesToKill = enemiesToKill - 1;
-            pScore = pScore + 100;
-            sounds.play(SND_ENEMY_DESTROYED);
+            destroyEnemy(idx, 100)
         } else {
-            eArmor[idx] = eArmor[idx] - 1;
-            pScore = pScore + 50;
-            sounds.play(SND_ENEMY_HIT);
-        };
-        void
-    };
+            eArmor[idx] -= 1
+            pScore += 50
+            sounds.play(SND_ENEMY_HIT)
+        }
+    }
 
     func isSpawnBlocked(int sx, int sy) bool {
-        if ((pState == T_ALIVE || pState == T_CREATING) && intersect(sx, sy, 32, 32, pX.int(), pY.int(), 32, 32)) {
-            return true;
-        };
-        int i = 0;
-        while (i < MAX_ENEMIES) {
-            if ((eState[i] == T_ALIVE || eState[i] == T_CREATING) && intersect(sx, sy, 32, 32, eX[i].int(), eY[i].int(), 32, 32)) {
-                return true;
-            };
-            i = i + 1;
-        };
-        return false;
-    };
+        if ((pState == T_ALIVE || pState == T_CREATING) &&
+            intersect(sx, sy, 32, 32, pX.int(), pY.int(), 32, 32)) {
+            return true
+        }
+        for i in 0..MAX_ENEMIES {
+            if ((eState[i] == T_ALIVE || eState[i] == T_CREATING) &&
+                intersect(sx, sy, 32, 32, eX[i].int(), eY[i].int(), 32, 32)) {
+                return true
+            }
+        }
+        return false
+    }
 
     func trySpawnEnemy(int dt) void {
-        enemySpawnTimer = enemySpawnTimer + dt;
-        int allowed = imin(MAX_ENEMIES, enemiesToKill);
-        if (activeEnemyCount() >= allowed || enemySpawnTimer < NEW_ENEMY_COOLDOWN) { return; };
+        enemySpawnTimer += dt
+        let allowed = imin(MAX_ENEMIES, enemiesToKill)
+        if (activeEnemyCount() >= allowed || enemySpawnTimer < NEW_ENEMY_COOLDOWN) { return }
 
-        int slot = -1;
-        int i = 0;
-        while (i < MAX_ENEMIES) {
-            if (eState[i] == T_INACTIVE) {
-                slot = i;
-                i = MAX_ENEMIES;
-            };
-            i = i + 1;
-        };
-        if (slot < 0) { return; };
+        int slot = -1
+        for i in 0..MAX_ENEMIES {
+            if (eState[i] == T_INACTIVE) { slot = i; break }
+        }
+        if (slot < 0) { return }
 
         # Pick the next free spawn point among (1,1), (192,1), (384,1) so enemies never overlap.
-        int chosen = -1;
-        int tries = 0;
-        while (tries < 3 && chosen < 0) {
-            int cand = (enemySpawnSlot + tries) % 3;
-            int candX = if (cand == 0) then 1 else if (cand == 1) then 192 else 384;
-            if (!isSpawnBlocked(candX, 1)) {
-                chosen = cand;
-            };
-            tries = tries + 1;
-        };
-        if (chosen < 0) { return; };
-        enemySpawnSlot = (chosen + 1) % 3;
-        enemySpawnTimer = 0;
+        int chosen = -1
+        for tries in 0..3 {
+            let cand = (enemySpawnSlot + tries) % 3
+            let candX = when cand { 0 -> 1  1 -> 192  else -> 384 }
+            if (!isSpawnBlocked(candX, 1)) { chosen = cand; break }
+        }
+        if (chosen < 0) { return }
+        enemySpawnSlot = (chosen + 1) % 3
+        enemySpawnTimer = 0
 
-        float p = randFloat();
-        int kind = 0;
-        if (p < (0.00735 * currentStage.float() + 0.09265)) {
-            kind = 3;
-        } else {
-            kind = rng.nextIntBound(3);
-        };
+        let kind = if randFloat() < (0.00735 * currentStage + 0.09265) then 3 else rng.nextIntBound(3)
 
-        float a = 0.0;
-        float b = 0.0;
-        float c = 0.0;
+        float a = 0.0
+        float b = 0.0
+        float c = 0.0
         if (currentStage <= 17) {
-            a = -0.040625 * currentStage.float() + 0.940625;
-            b = -0.028125 * currentStage.float() + 0.978125;
-            c = -0.014375 * currentStage.float() + 0.994375;
+            a = -0.040625 * currentStage + 0.940625
+            b = -0.028125 * currentStage + 0.978125
+            c = -0.014375 * currentStage + 0.994375
         } else {
-            a = -0.012778 * currentStage.float() + 0.467222;
-            b = -0.025000 * currentStage.float() + 0.925000;
-            c = -0.036111 * currentStage.float() + 1.363889;
-        };
-        p = randFloat();
-        int armor = 4;
-        if (p < a) { armor = 1; }
-        else if (p < b) { armor = 2; }
-        else if (p < c) { armor = 3; };
+            a = -0.012778 * currentStage + 0.467222
+            b = -0.025000 * currentStage + 0.925000
+            c = -0.036111 * currentStage + 1.363889
+        }
+        let roll = randFloat()
+        let armor = if roll < a then 1 else if roll < b then 2 else if roll < c then 3 else 4
 
-        float sx = 1.0;
-        if (chosen == 1) { sx = 192.0; }
-        else if (chosen == 2) { sx = 384.0; };
-
-        eState[slot] = T_CREATING;
-        eKind[slot] = kind;
-        eX[slot] = sx;
-        eY[slot] = 1.0;
-        eSpeed[slot] = 0.0;
-        eMaxSpeed[slot] = if (kind == 1) then (TANK_SPEED * 1.3) else TANK_SPEED;
-        eDir[slot] = D_DOWN;
-        eMoveDir[slot] = D_DOWN;
-        eBlocked[slot] = false;
-        eArmor[slot] = armor;
-        eBonus[slot] = randFloat() < 0.12;
-        eFrame[slot] = 0;
-        eAnimTimer[slot] = 0;
-        eDirTimer[slot] = 0;
-        eKeepDirTime[slot] = 100;
-        eSpeedTimer[slot] = 0;
-        eTryGoTime[slot] = 100;
-        eFireTimer[slot] = 0;
-        eReloadTime[slot] = 100;
-        eFrozenTimer[slot] = 0;
-        eOnIce[slot] = false;
-        eSlipTimer[slot] = 0;
-        void
-    };
+        eState[slot] = T_CREATING
+        eKind[slot] = kind
+        eX[slot] = when chosen { 1 -> 192.0  2 -> 384.0  else -> 1.0 }
+        eY[slot] = 1.0
+        eSpeed[slot] = 0.0
+        eMaxSpeed[slot] = if kind == 1 then TANK_SPEED * 1.3 else TANK_SPEED
+        eDir[slot] = D_DOWN
+        eMoveDir[slot] = D_DOWN
+        eBlocked[slot] = false
+        eArmor[slot] = armor
+        eBonus[slot] = randFloat() < 0.12
+        eFrame[slot] = 0
+        eAnimTimer[slot] = 0
+        eDirTimer[slot] = 0
+        eKeepDirTime[slot] = 100
+        eSpeedTimer[slot] = 0
+        eTryGoTime[slot] = 100
+        eFireTimer[slot] = 0
+        eReloadTime[slot] = 100
+        eFrozenTimer[slot] = 0
+        eOnIce[slot] = false
+        eSlipTimer[slot] = 0
+    }
 
     # ---- direction & tile-snap alignment (tank.cpp) ----------------------------------------
     func snapAxis(float v) float {
-        int tile = (v.int() / TILE_SZ) * TILE_SZ;
-        float tf = tile.float();
-        if (v - tf < 5.0) { return tf; };
-        if ((tf + 16.0) - v < 5.0) { return tf + 16.0; };
-        return v;
-    };
+        let tf = ((v.int() / TILE_SZ) * TILE_SZ).float()
+        if (v - tf < 5.0) { return tf }
+        if ((tf + 16.0) - v < 5.0) { return tf + 16.0 }
+        return v
+    }
 
     func setPlayerDirection(int d) void {
         if (pOnIce) {
-            pDir = d;
-            bool slipping = pSlipTimer > 0 && pSlipTimer < SLIP_TIME;
-            if (pSpeed == 0.0 || pBlocked || !slipping) {
-                pMoveDir = d;
-            };
-            if (slipping && pMoveDir == pDir) {
-                pSlipTimer = 0;
-            };
+            pDir = d
+            let slipping = pSlipTimer > 0 && pSlipTimer < SLIP_TIME
+            if (pSpeed == 0.0 || pBlocked || !slipping) { pMoveDir = d }
+            if (slipping && pMoveDir == pDir) { pSlipTimer = 0 }
         } else {
-            pDir = d;
-            pMoveDir = d;
-        };
+            pDir = d
+            pMoveDir = d
+        }
         if (!pBlocked) {
-            if (pMoveDir == D_UP || pMoveDir == D_DOWN) {
-                pX = snapAxis(pX);
-            } else {
-                pY = snapAxis(pY);
-            };
-        };
-        void
-    };
+            if (pMoveDir == D_UP || pMoveDir == D_DOWN) { pX = snapAxis(pX) }
+            else { pY = snapAxis(pY) }
+        }
+    }
 
     func setEnemyDirection(int idx, int d) void {
         if (eOnIce[idx]) {
-            eDir[idx] = d;
-            bool slipping = eSlipTimer[idx] > 0 && eSlipTimer[idx] < SLIP_TIME;
-            if (eSpeed[idx] == 0.0 || eBlocked[idx] || !slipping) {
-                eMoveDir[idx] = d;
-            };
-            if (slipping && eMoveDir[idx] == eDir[idx]) {
-                eSlipTimer[idx] = 0;
-            };
+            eDir[idx] = d
+            let slipping = eSlipTimer[idx] > 0 && eSlipTimer[idx] < SLIP_TIME
+            if (eSpeed[idx] == 0.0 || eBlocked[idx] || !slipping) { eMoveDir[idx] = d }
+            if (slipping && eMoveDir[idx] == eDir[idx]) { eSlipTimer[idx] = 0 }
         } else {
-            eDir[idx] = d;
-            eMoveDir[idx] = d;
-        };
+            eDir[idx] = d
+            eMoveDir[idx] = d
+        }
         if (!eBlocked[idx]) {
-            if (eMoveDir[idx] == D_UP || eMoveDir[idx] == D_DOWN) {
-                eX[idx] = snapAxis(eX[idx]);
-            } else {
-                eY[idx] = snapAxis(eY[idx]);
-            };
-        };
-        void
-    };
+            if (eMoveDir[idx] == D_UP || eMoveDir[idx] == D_DOWN) { eX[idx] = snapAxis(eX[idx]) }
+            else { eY[idx] = snapAxis(eY[idx]) }
+        }
+    }
 
     # ---- collisions ------------------------------------------------------------------------
     func triggerGameOver() void {
-        if (gameState == G_GAME_OVER) { return; };
-        gameState = G_GAME_OVER;
-        gameOverY = MAP_H.float();
-        destroyEagle();
-        sounds.setEngine(ENG_SILENT);
-        sounds.play(SND_GAME_OVER);
-        void
-    };
+        if (gameState == G_GAME_OVER) { return }
+        gameState = G_GAME_OVER
+        gameOverY = MAP_H
+        destroyEagle()
+        sounds.setEngine(ENG_SILENT)
+        sounds.play(SND_GAME_OVER)
+    }
 
     func applyBonus(int kind) void {
-        pScore = pScore + 300;
+        pScore += 300
         if (kind == B_GRENADE) {
-            int i = 0;
-            while (i < MAX_ENEMIES) {
-                if (eState[i] == T_ALIVE) {
-                    hitEnemy(i, true);
-                };
-                i = i + 1;
-            };
+            for i in 0..MAX_ENEMIES {
+                if (eState[i] == T_ALIVE) { hitEnemy(i, true) }
+            }
         } else if (kind == B_HELMET) {
-            pShieldTimer = TANK_SHIELD_TIME;
+            pShieldTimer = TANK_SHIELD_TIME
         } else if (kind == B_CLOCK) {
-            int i = 0;
-            while (i < MAX_ENEMIES) {
+            for i in 0..MAX_ENEMIES {
                 if (eState[i] == T_ALIVE || eState[i] == T_CREATING) {
-                    eFrozenTimer[i] = TANK_FROZEN_TIME;
-                };
-                i = i + 1;
-            };
+                    eFrozenTimer[i] = TANK_FROZEN_TIME
+                }
+            }
         } else if (kind == B_SHOVEL) {
-            startEagleProtection();
+            startEagleProtection()
         } else if (kind == B_TANK) {
-            pLives = pLives + 1;
+            pLives += 1
         } else if (kind == B_STAR) {
-            changePlayerStars(1);
+            changePlayerStars(1)
         } else if (kind == B_GUN) {
-            changePlayerStars(3);
+            changePlayerStars(3)
         } else if (kind == B_BOAT) {
-            pHasBoat = true;
-        };
-
-        if (kind == B_TANK) {
-            sounds.play(SND_PLAYER_LIFE_UP);
-        } else {
-            sounds.play(SND_BONUS_OBTAINED);
-        };
-        void
-    };
+            pHasBoat = true
+        }
+        sounds.play(if kind == B_TANK then SND_PLAYER_LIFE_UP else SND_BONUS_OBTAINED)
+    }
 
     func checkBlockHit(int cx, int cy, int cw, int ch, int moveDir) bool {
         if (iw > ih) {
-            if ((moveDir == D_UP && iy <= cy) || (moveDir == D_DOWN && iy + ih >= cy + ch)) {
-                return true;
-            };
-        } else {
-            if ((moveDir == D_LEFT && ix <= cx) || (moveDir == D_RIGHT && ix + iw >= cx + cw)) {
-                return true;
-            };
-        };
-        return false;
-    };
+            return (moveDir == D_UP && iy <= cy) || (moveDir == D_DOWN && iy + ih >= cy + ch)
+        }
+        return (moveDir == D_LEFT && ix <= cx) || (moveDir == D_RIGHT && ix + iw >= cx + cw)
+    }
 
     func nextBoxX(float x, float spd, int moveDir, int dt) int {
-        int cx = x.int() + 2;
-        if (spd == 0.0) { return cx; };
-        int step = (spd * dt.float()).int() + 1;
-        if (moveDir == D_RIGHT) { return cx + step; };
-        if (moveDir == D_LEFT) { return cx - step; };
-        return cx;
-    };
+        let cx = x.int() + 2
+        if (spd == 0.0) { return cx }
+        return cx + dirDx(moveDir) * ((spd * dt).int() + 1)
+    }
 
     func nextBoxY(float y, float spd, int moveDir, int dt) int {
-        int cy = y.int() + 2;
-        if (spd == 0.0) { return cy; };
-        int step = (spd * dt.float()).int() + 1;
-        if (moveDir == D_DOWN) { return cy + step; };
-        if (moveDir == D_UP) { return cy - step; };
-        return cy;
-    };
+        let cy = y.int() + 2
+        if (spd == 0.0) { return cy }
+        return cy + dirDy(moveDir) * ((spd * dt).int() + 1)
+    }
 
     func collideTankWithMap(int cx, int cy, int nx, int ny, int moveDir, bool hasBoat) int {
-        int cw = 28;
-        int ch = 28;
-        bool blocked = false;
-        bool onIce = false;
+        let cw = 28
+        let ch = 28
+        bool blocked = false
+        bool onIce = false
 
-        int c0 = imax(0, (nx / TILE_SZ) - 1);
-        int c1 = imin(MAP_COLS - 1, ((nx + cw) / TILE_SZ) + 1);
-        int r0 = imax(0, (ny / TILE_SZ) - 1);
-        int r1 = imin(MAP_ROWS - 1, ((ny + ch) / TILE_SZ) + 1);
+        let c0 = imax(0, (nx / TILE_SZ) - 1)
+        let c1 = imin(MAP_COLS - 1, ((nx + cw) / TILE_SZ) + 1)
+        let r0 = imax(0, (ny / TILE_SZ) - 1)
+        let r1 = imin(MAP_ROWS - 1, ((ny + ch) / TILE_SZ) + 1)
 
-        int r = r0;
-        while (r <= r1) {
-            int c = c0;
-            while (c <= c1) {
-                int idx = r * MAP_COLS + c;
-                int t = tileType[idx];
-                if (t != TILE_EMPTY && t != TILE_BUSH) {
-                    if (!(hasBoat && t == TILE_WATER)) {
-                        if (intersect(tileCX[idx], tileCY[idx], tileCW[idx], tileCH[idx], nx, ny, cw, ch)) {
-                            if (t == TILE_ICE) {
-                                if (iw > 10 && ih > 10) { onIce = true; };
-                            } else {
-                                if (checkBlockHit(cx, cy, cw, ch, moveDir)) {
-                                    blocked = true;
-                                };
-                            };
-                        };
-                    };
-                };
-                c = c + 1;
-            };
-            r = r + 1;
-        };
+        for r in r0..(r1 + 1) {
+            for c in c0..(c1 + 1) {
+                let idx = r * MAP_COLS + c
+                let t = tileType[idx]
+                if (t == TILE_EMPTY || t == TILE_BUSH) { continue }
+                if (hasBoat && t == TILE_WATER) { continue }
+                if (intersect(tileCX[idx], tileCY[idx], tileCW[idx], tileCH[idx], nx, ny, cw, ch)) {
+                    if (t == TILE_ICE) {
+                        if (iw > 10 && ih > 10) { onIce = true }
+                    } else if (checkBlockHit(cx, cy, cw, ch, moveDir)) {
+                        blocked = true
+                    }
+                }
+            }
+        }
 
-        if (intersect(12 * TILE_SZ, 24 * TILE_SZ, 32, 32, nx, ny, cw, ch)) {
-            if (checkBlockHit(cx, cy, cw, ch, moveDir)) { blocked = true; };
-        };
-        if (nx < 0 && moveDir == D_LEFT) { blocked = true; };
-        if (nx + cw > MAP_W && moveDir == D_RIGHT) { blocked = true; };
-        if (ny < 0 && moveDir == D_UP) { blocked = true; };
-        if (ny + ch > MAP_H && moveDir == D_DOWN) { blocked = true; };
+        if (intersect(12 * TILE_SZ, 24 * TILE_SZ, 32, 32, nx, ny, cw, ch) &&
+            checkBlockHit(cx, cy, cw, ch, moveDir)) {
+            blocked = true
+        }
+        if ((nx < 0 && moveDir == D_LEFT) || (nx + cw > MAP_W && moveDir == D_RIGHT) ||
+            (ny < 0 && moveDir == D_UP) || (ny + ch > MAP_H && moveDir == D_DOWN)) {
+            blocked = true
+        }
 
-        int flags = 0;
-        if (blocked) { flags = flags + 1; };
-        if (onIce) { flags = flags + 2; };
-        return flags;
-    };
+        return (if blocked then 1 else 0) + (if onIce then 2 else 0)
+    }
 
     func checkBulletWithStage(int slot) void {
-        int bx = bX[slot].int();
-        int by = bY[slot].int();
-        int dir = bDir[slot];
-        bool isPlayer = bOwner[slot] == -1;
-        bool strong = bStrong[slot];
+        let bx = bX[slot].int()
+        let by = bY[slot].int()
+        let dir = bDir[slot]
+        let isPlayer = bOwner[slot] == -1
+        let strong = bStrong[slot]
 
-        int r0 = 0;
-        int r1 = 0;
-        int c0 = 0;
-        int c1 = 0;
-        if (dir == D_UP) {
-            r0 = by / TILE_SZ; r1 = r0;
-            c0 = bx / TILE_SZ; c1 = (bx + 8) / TILE_SZ;
-        } else if (dir == D_RIGHT) {
-            c0 = (bx + 8) / TILE_SZ; c1 = c0;
-            r0 = by / TILE_SZ; r1 = (by + 8) / TILE_SZ;
-        } else if (dir == D_DOWN) {
-            r0 = (by + 8) / TILE_SZ; r1 = r0;
-            c0 = bx / TILE_SZ; c1 = (bx + 8) / TILE_SZ;
-        } else {
-            c0 = bx / TILE_SZ; c1 = c0;
-            r0 = by / TILE_SZ; r1 = (by + 8) / TILE_SZ;
-        };
+        int r0 = by / TILE_SZ
+        int r1 = (by + 8) / TILE_SZ
+        int c0 = bx / TILE_SZ
+        int c1 = (bx + 8) / TILE_SZ
+        if (dir == D_UP)         { r1 = r0 }
+        else if (dir == D_DOWN)  { r0 = r1 }
+        else if (dir == D_LEFT)  { c1 = c0 }
+        else                     { c0 = c1 }
 
-        c0 = imax(0, c0);
-        r0 = imax(0, r0);
-        c1 = imin(MAP_COLS - 1, c1);
-        r1 = imin(MAP_ROWS - 1, r1);
+        c0 = imax(0, c0); r0 = imax(0, r0)
+        c1 = imin(MAP_COLS - 1, c1); r1 = imin(MAP_ROWS - 1, r1)
 
-        bool shouldDestroy = false;
-        bool playedBrick = false;
-        bool playedStone = false;
-        int r = r0;
-        while (r <= r1) {
-            int c = c0;
-            while (c <= c1) {
-                int idx = r * MAP_COLS + c;
-                int t = tileType[idx];
-                if (t != TILE_EMPTY && t != TILE_ICE && t != TILE_WATER) {
-                    if (intersect(tileCX[idx], tileCY[idx], tileCW[idx], tileCH[idx], bx, by, 8, 8)) {
-                        if (strong) {
-                            tileType[idx] = TILE_EMPTY;
-                            if (isPlayer && t == TILE_BRICK && !playedBrick) {
-                                sounds.play(SND_HIT_BRICK);
-                                playedBrick = true;
-                            } else if (isPlayer && t == TILE_STONE && !playedStone) {
-                                sounds.play(SND_HIT_STONE);
-                                playedStone = true;
-                            };
-                        } else if (t == TILE_BRICK) {
-                            hitBrick(idx, dir);
-                            if (isPlayer && !playedBrick) {
-                                sounds.play(SND_HIT_BRICK);
-                                playedBrick = true;
-                            };
-                        } else if (t == TILE_STONE) {
-                            if (isPlayer && !playedStone) {
-                                sounds.play(SND_HIT_STONE);
-                                playedStone = true;
-                            };
-                        };
-                        if (t != TILE_BUSH) {
-                            shouldDestroy = true;
-                        };
-                    };
-                };
-                c = c + 1;
-            };
-            r = r + 1;
-        };
+        bool shouldDestroy = false
+        bool playedBrick = false
+        bool playedStone = false
+        for r in r0..(r1 + 1) {
+            for c in c0..(c1 + 1) {
+                let idx = r * MAP_COLS + c
+                let t = tileType[idx]
+                if (t == TILE_EMPTY || t == TILE_ICE || t == TILE_WATER) { continue }
+                if (!intersect(tileCX[idx], tileCY[idx], tileCW[idx], tileCH[idx], bx, by, 8, 8)) { continue }
+                if (strong) {
+                    tileType[idx] = TILE_EMPTY
+                    if (isPlayer && t == TILE_BRICK && !playedBrick) {
+                        sounds.play(SND_HIT_BRICK); playedBrick = true
+                    } else if (isPlayer && t == TILE_STONE && !playedStone) {
+                        sounds.play(SND_HIT_STONE); playedStone = true
+                    }
+                } else if (t == TILE_BRICK) {
+                    hitBrick(idx, dir)
+                    if (isPlayer && !playedBrick) { sounds.play(SND_HIT_BRICK); playedBrick = true }
+                } else if (t == TILE_STONE && isPlayer && !playedStone) {
+                    sounds.play(SND_HIT_STONE); playedStone = true
+                }
+                if (t != TILE_BUSH) { shouldDestroy = true }
+            }
+        }
 
         if (shouldDestroy) {
-            explodeBullet(slot);
-            return;
-        };
-
+            explodeBullet(slot)
+            return
+        }
         if (bx < 0 || by < 0 || bx + 8 > MAP_W || by + 8 > MAP_H) {
-            explodeBullet(slot);
-            if (isPlayer) { sounds.play(SND_HIT_BOUNDARY); };
-            return;
-        };
+            explodeBullet(slot)
+            if (isPlayer) { sounds.play(SND_HIT_BOUNDARY) }
+            return
+        }
+        if (eagleState == EAGLE_ALIVE && intersect(12 * TILE_SZ, 24 * TILE_SZ, 32, 32, bx, by, 8, 8)) {
+            explodeBullet(slot)
+            destroyEagle()
+            sounds.play(SND_EAGLE_DESTROYED)
+            triggerGameOver()
+        }
+    }
 
-        if (eagleState == EAGLE_ALIVE) {
-            if (intersect(12 * TILE_SZ, 24 * TILE_SZ, 32, 32, bx, by, 8, 8)) {
-                explodeBullet(slot);
-                destroyEagle();
-                sounds.play(SND_EAGLE_DESTROYED);
-                triggerGameOver();
-            };
-        };
-        void
-    };
+    func collideTanks(int dt) void {
+        # Enemy vs enemy
+        for i in 0..MAX_ENEMIES {
+            if (eState[i] != T_ALIVE) { continue }
+            for j in (i + 1)..MAX_ENEMIES {
+                if (eState[j] != T_ALIVE) { continue }
+                let n1x = nextBoxX(eX[i], eSpeed[i], eMoveDir[i], dt)
+                let n1y = nextBoxY(eY[i], eSpeed[i], eMoveDir[i], dt)
+                let n2x = nextBoxX(eX[j], eSpeed[j], eMoveDir[j], dt)
+                let n2y = nextBoxY(eY[j], eSpeed[j], eMoveDir[j], dt)
+                if (intersect(n1x, n1y, 28, 28, n2x, n2y, 28, 28)) {
+                    if (checkBlockHit(eX[i].int() + 2, eY[i].int() + 2, 28, 28, eMoveDir[i])) {
+                        eBlocked[i] = true; eSlipTimer[i] = 0
+                    }
+                    if (checkBlockHit(eX[j].int() + 2, eY[j].int() + 2, 28, 28, eMoveDir[j])) {
+                        eBlocked[j] = true; eSlipTimer[j] = 0
+                    }
+                }
+            }
+        }
+
+        # Player vs map
+        if (pState == T_ALIVE) {
+            let pcx = pX.int() + 2
+            let pcy = pY.int() + 2
+            let pnx = nextBoxX(pX, pSpeed, pMoveDir, dt)
+            let pny = nextBoxY(pY, pSpeed, pMoveDir, dt)
+            let res = collideTankWithMap(pcx, pcy, pnx, pny, pMoveDir, pHasBoat)
+            if ((res & 1) != 0) { pBlocked = true; pSlipTimer = 0 }
+            if ((res & 2) != 0) {
+                if (!pOnIce) { pOnIce = true; pSlipTimer = 0 }
+            } else {
+                pOnIce = false; pSlipTimer = 0
+            }
+        }
+
+        # Enemies vs map & player
+        for i in 0..MAX_ENEMIES {
+            if (eState[i] != T_ALIVE) { continue }
+            let ecx = eX[i].int() + 2
+            let ecy = eY[i].int() + 2
+            let enx = nextBoxX(eX[i], eSpeed[i], eMoveDir[i], dt)
+            let eny = nextBoxY(eY[i], eSpeed[i], eMoveDir[i], dt)
+            let res = collideTankWithMap(ecx, ecy, enx, eny, eMoveDir[i], false)
+            if ((res & 1) != 0) { eBlocked[i] = true; eSlipTimer[i] = 0 }
+            if ((res & 2) != 0) {
+                if (!eOnIce[i]) { eOnIce[i] = true; eSlipTimer[i] = 0 }
+            } else {
+                eOnIce[i] = false; eSlipTimer[i] = 0
+            }
+
+            if (pState == T_ALIVE) {
+                let pnx = nextBoxX(pX, pSpeed, pMoveDir, dt)
+                let pny = nextBoxY(pY, pSpeed, pMoveDir, dt)
+                if (intersect(pnx, pny, 28, 28, enx, eny, 28, 28)) {
+                    if (checkBlockHit(pX.int() + 2, pY.int() + 2, 28, 28, pMoveDir)) {
+                        pBlocked = true; pSlipTimer = 0
+                    }
+                    if (checkBlockHit(ecx, ecy, 28, 28, eMoveDir[i])) {
+                        eBlocked[i] = true; eSlipTimer[i] = 0
+                    }
+                }
+            }
+        }
+    }
+
+    func collideBullets() void {
+        for i in 0..MAX_BULLETS {
+            if (bActive[i] && !bExploding[i]) { checkBulletWithStage(i) }
+        }
+
+        # Player bullets vs enemy bullets
+        for i in 0..MAX_BULLETS {
+            if (!bActive[i] || bExploding[i] || bOwner[i] != -1) { continue }
+            for j in 0..MAX_BULLETS {
+                if (!bActive[j] || bExploding[j] || bOwner[j] < 0) { continue }
+                if (intersect(bX[i].int(), bY[i].int(), 8, 8, bX[j].int(), bY[j].int(), 8, 8)) {
+                    sounds.play(SND_HIT_BULLET)
+                    explodeBullet(i)
+                    explodeBullet(j)
+                }
+            }
+        }
+
+        # Player bullets vs enemies
+        for i in 0..MAX_BULLETS {
+            if (!bActive[i] || bExploding[i] || bOwner[i] != -1) { continue }
+            for e in 0..MAX_ENEMIES {
+                if (eState[e] != T_ALIVE || bExploding[i]) { continue }
+                if (intersect(bX[i].int(), bY[i].int(), 8, 8, eX[e].int() + 2, eY[e].int() + 2, 28, 28)) {
+                    explodeBullet(i)
+                    hitEnemy(e, false)
+                }
+            }
+        }
+
+        # Enemy bullets vs player
+        if (pState == T_ALIVE) {
+            for i in 0..MAX_BULLETS {
+                if (!bActive[i] || bExploding[i] || bOwner[i] < 0) { continue }
+                if (intersect(bX[i].int(), bY[i].int(), 8, 8, pX.int() + 2, pY.int() + 2, 28, 28)) {
+                    explodeBullet(i)
+                    hitPlayer()
+                }
+            }
+        }
+    }
+
+    func collideBonuses() void {
+        if (pState != T_ALIVE) { return }
+        for i in 0..MAX_BONUSES {
+            if (bonActive[i] && intersect(pX.int() + 2, pY.int() + 2, 28, 28, bonX[i], bonY[i], 32, 32)) {
+                applyBonus(bonKind[i])
+                bonActive[i] = false
+            }
+        }
+    }
 
     func checkAllCollisions(int dt) void {
-        int i = 0;
-        while (i < MAX_ENEMIES) {
-            if (eState[i] == T_ALIVE) {
-                int j = i + 1;
-                while (j < MAX_ENEMIES) {
-                    if (eState[j] == T_ALIVE) {
-                        int n1x = nextBoxX(eX[i], eSpeed[i], eMoveDir[i], dt);
-                        int n1y = nextBoxY(eY[i], eSpeed[i], eMoveDir[i], dt);
-                        int n2x = nextBoxX(eX[j], eSpeed[j], eMoveDir[j], dt);
-                        int n2y = nextBoxY(eY[j], eSpeed[j], eMoveDir[j], dt);
-                        if (intersect(n1x, n1y, 28, 28, n2x, n2y, 28, 28)) {
-                            if (checkBlockHit(eX[i].int() + 2, eY[i].int() + 2, 28, 28, eMoveDir[i])) {
-                                eBlocked[i] = true;
-                                eSlipTimer[i] = 0;
-                            };
-                            if (checkBlockHit(eX[j].int() + 2, eY[j].int() + 2, 28, 28, eMoveDir[j])) {
-                                eBlocked[j] = true;
-                                eSlipTimer[j] = 0;
-                            };
-                        };
-                    };
-                    j = j + 1;
-                };
-            };
-            i = i + 1;
-        };
-
-        if (pState == T_ALIVE) {
-            int pcx = pX.int() + 2;
-            int pcy = pY.int() + 2;
-            int pnx = nextBoxX(pX, pSpeed, pMoveDir, dt);
-            int pny = nextBoxY(pY, pSpeed, pMoveDir, dt);
-            int res = collideTankWithMap(pcx, pcy, pnx, pny, pMoveDir, pHasBoat);
-            if ((res & 1) != 0) {
-                pBlocked = true;
-                pSlipTimer = 0;
-            };
-            if ((res & 2) != 0) {
-                if (!pOnIce) { pOnIce = true; pSlipTimer = 0; };
-            } else {
-                pOnIce = false;
-                pSlipTimer = 0;
-            };
-        };
-
-        i = 0;
-        while (i < MAX_ENEMIES) {
-            if (eState[i] == T_ALIVE) {
-                int ecx = eX[i].int() + 2;
-                int ecy = eY[i].int() + 2;
-                int enx = nextBoxX(eX[i], eSpeed[i], eMoveDir[i], dt);
-                int eny = nextBoxY(eY[i], eSpeed[i], eMoveDir[i], dt);
-                int res = collideTankWithMap(ecx, ecy, enx, eny, eMoveDir[i], false);
-                if ((res & 1) != 0) {
-                    eBlocked[i] = true;
-                    eSlipTimer[i] = 0;
-                };
-                if ((res & 2) != 0) {
-                    if (!eOnIce[i]) { eOnIce[i] = true; eSlipTimer[i] = 0; };
-                } else {
-                    eOnIce[i] = false;
-                    eSlipTimer[i] = 0;
-                };
-
-                if (pState == T_ALIVE) {
-                    int pnx = nextBoxX(pX, pSpeed, pMoveDir, dt);
-                    int pny = nextBoxY(pY, pSpeed, pMoveDir, dt);
-                    if (intersect(pnx, pny, 28, 28, enx, eny, 28, 28)) {
-                        if (checkBlockHit(pX.int() + 2, pY.int() + 2, 28, 28, pMoveDir)) {
-                            pBlocked = true;
-                            pSlipTimer = 0;
-                        };
-                        if (checkBlockHit(ecx, ecy, 28, 28, eMoveDir[i])) {
-                            eBlocked[i] = true;
-                            eSlipTimer[i] = 0;
-                        };
-                    };
-                };
-            };
-            i = i + 1;
-        };
-
-        i = 0;
-        while (i < MAX_BULLETS) {
-            if (bActive[i] && !bExploding[i]) {
-                checkBulletWithStage(i);
-            };
-            i = i + 1;
-        };
-
-        i = 0;
-        while (i < MAX_BULLETS) {
-            if (bActive[i] && !bExploding[i] && bOwner[i] == -1) {
-                int j = 0;
-                while (j < MAX_BULLETS) {
-                    if (bActive[j] && !bExploding[j] && bOwner[j] >= 0) {
-                        if (intersect(bX[i].int(), bY[i].int(), 8, 8, bX[j].int(), bY[j].int(), 8, 8)) {
-                            sounds.play(SND_HIT_BULLET);
-                            explodeBullet(i);
-                            explodeBullet(j);
-                        };
-                    };
-                    j = j + 1;
-                };
-            };
-            i = i + 1;
-        };
-
-        i = 0;
-        while (i < MAX_BULLETS) {
-            if (bActive[i] && !bExploding[i] && bOwner[i] == -1) {
-                int e = 0;
-                while (e < MAX_ENEMIES) {
-                    if (eState[e] == T_ALIVE && !bExploding[i]) {
-                        if (intersect(bX[i].int(), bY[i].int(), 8, 8, eX[e].int() + 2, eY[e].int() + 2, 28, 28)) {
-                            explodeBullet(i);
-                            hitEnemy(e, false);
-                        };
-                    };
-                    e = e + 1;
-                };
-            };
-            i = i + 1;
-        };
-
-        if (pState == T_ALIVE) {
-            i = 0;
-            while (i < MAX_BULLETS) {
-                if (bActive[i] && !bExploding[i] && bOwner[i] >= 0) {
-                    if (intersect(bX[i].int(), bY[i].int(), 8, 8, pX.int() + 2, pY.int() + 2, 28, 28)) {
-                        explodeBullet(i);
-                        hitPlayer();
-                    };
-                };
-                i = i + 1;
-            };
-        };
-
-        if (pState == T_ALIVE) {
-            i = 0;
-            while (i < MAX_BONUSES) {
-                if (bonActive[i]) {
-                    if (intersect(pX.int() + 2, pY.int() + 2, 28, 28, bonX[i], bonY[i], 32, 32)) {
-                        applyBonus(bonKind[i]);
-                        bonActive[i] = false;
-                    };
-                };
-                i = i + 1;
-            };
-        };
-        void
-    };
+        collideTanks(dt)
+        collideBullets()
+        collideBonuses()
+    }
 
     # ---- entity updates --------------------------------------------------------------------
     func updatePlayer(int dt) void {
         if (pShieldTimer > 0) {
-            pShieldTimer = pShieldTimer - dt;
-            if (pShieldTimer < 0) { pShieldTimer = 0; };
-            pShieldAnimTimer = pShieldAnimTimer + dt;
+            pShieldTimer = imax(0, pShieldTimer - dt)
+            pShieldAnimTimer += dt
             if (pShieldAnimTimer >= 45) {
-                pShieldAnimTimer = 0;
-                pShieldFrame = 1 - pShieldFrame;
-            };
-        };
+                pShieldAnimTimer = 0
+                pShieldFrame = 1 - pShieldFrame
+            }
+        }
 
         if (pState == T_CREATING) {
-            pAnimTimer = pAnimTimer + dt;
+            pAnimTimer += dt
             if (pAnimTimer >= 100) {
-                pAnimTimer = 0;
-                pFrame = pFrame + 1;
+                pAnimTimer = 0
+                pFrame += 1
                 if (pFrame >= 10) {
-                    pFrame = 0;
-                    pState = T_ALIVE;
-                    pBlocked = false;
-                };
-            };
-            pBlocked = false;
-            return;
-        };
+                    pFrame = 0
+                    pState = T_ALIVE
+                    pBlocked = false
+                }
+            }
+            pBlocked = false
+            return
+        }
 
         if (pState == T_DESTROYED) {
-            pAnimTimer = pAnimTimer + dt;
+            pAnimTimer += dt
             if (pAnimTimer >= 70) {
-                pAnimTimer = 0;
-                pFrame = pFrame + 1;
+                pAnimTimer = 0
+                pFrame += 1
                 if (pFrame >= 7) {
-                    pFrame = 0;
+                    pFrame = 0
                     if (pLives <= 1) {
-                        pLives = 0;
-                        pState = T_INACTIVE;
+                        pLives = 0
+                        pState = T_INACTIVE
                     } else {
-                        pLives = pLives - 1;
-                        sounds.play(SND_PLAYER_RESPAWN);
-                        spawnPlayer(true);
-                    };
-                };
-            };
-            return;
-        };
+                        pLives -= 1
+                        sounds.play(SND_PLAYER_RESPAWN)
+                        spawnPlayer(true)
+                    }
+                }
+            }
+            return
+        }
 
-        if (pState != T_ALIVE) { return; };
+        if (pState != T_ALIVE) { return }
 
-        bool lastHeld = (lastDir == D_UP && inUp) || (lastDir == D_DOWN && inDown) ||
-            (lastDir == D_LEFT && inLeft) || (lastDir == D_RIGHT && inRight);
-        if (lastHeld) {
-            setPlayerDirection(lastDir);
-            pSpeed = pMaxSpeed;
-        } else if (inUp) {
-            setPlayerDirection(D_UP);
-            pSpeed = pMaxSpeed;
-        } else if (inDown) {
-            setPlayerDirection(D_DOWN);
-            pSpeed = pMaxSpeed;
-        } else if (inLeft) {
-            setPlayerDirection(D_LEFT);
-            pSpeed = pMaxSpeed;
-        } else if (inRight) {
-            setPlayerDirection(D_RIGHT);
-            pSpeed = pMaxSpeed;
-        } else {
-            bool slipping = pOnIce && pSlipTimer > 0 && pSlipTimer < SLIP_TIME;
-            if (!slipping) { pSpeed = 0.0; };
-        };
+        let lastHeld = (lastDir == D_UP && inUp) || (lastDir == D_DOWN && inDown) ||
+            (lastDir == D_LEFT && inLeft) || (lastDir == D_RIGHT && inRight)
+        if (lastHeld)     { setPlayerDirection(lastDir); pSpeed = pMaxSpeed }
+        else if (inUp)    { setPlayerDirection(D_UP);    pSpeed = pMaxSpeed }
+        else if (inDown)  { setPlayerDirection(D_DOWN);  pSpeed = pMaxSpeed }
+        else if (inLeft)  { setPlayerDirection(D_LEFT);  pSpeed = pMaxSpeed }
+        else if (inRight) { setPlayerDirection(D_RIGHT); pSpeed = pMaxSpeed }
+        else if (!(pOnIce && pSlipTimer > 0 && pSlipTimer < SLIP_TIME)) {
+            pSpeed = 0.0
+        }
 
         if (pOnIce) {
-            pSlipTimer = pSlipTimer + dt;
-            if (pSlipTimer >= SLIP_TIME) {
-                pMoveDir = pDir;
-            };
-        };
+            pSlipTimer += dt
+            if (pSlipTimer >= SLIP_TIME) { pMoveDir = pDir }
+        }
 
         if (!pBlocked && pSpeed > 0.0) {
-            float dist = pSpeed * dt.float();
-            if (pMoveDir == D_UP) { pY = pY - dist; }
-            else if (pMoveDir == D_RIGHT) { pX = pX + dist; }
-            else if (pMoveDir == D_DOWN) { pY = pY + dist; }
-            else { pX = pX - dist; };
-        };
+            let dist = pSpeed * dt
+            pX += dirDx(pMoveDir) * dist
+            pY += dirDy(pMoveDir) * dist
+        }
 
-        pFireTimer = pFireTimer + dt;
-        if (inFire && pFireTimer > PLAYER_RELOAD_TIME) {
-            if (countBullets(-1) < pBulletMax) {
-                float bSpd = if (pStars > 0) then (BULLET_SPEED * 1.3) else BULLET_SPEED;
-                if (spawnBullet(-1, pX, pY, pDir, bSpd, pStars == 3)) {
-                    sounds.play(SND_PLAYER_FIRED);
-                    pFireTimer = 0;
-                };
-            };
-        };
+        pFireTimer += dt
+        if (inFire && pFireTimer > PLAYER_RELOAD_TIME && countBullets(-1) < pBulletMax) {
+            let bSpd = if pStars > 0 then BULLET_SPEED * 1.3 else BULLET_SPEED
+            if (spawnBullet(-1, pX, pY, pDir, bSpd, pStars == 3)) {
+                sounds.play(SND_PLAYER_FIRED)
+                pFireTimer = 0
+            }
+        }
 
-        pAnimTimer = pAnimTimer + dt;
+        pAnimTimer += dt
         if (pAnimTimer >= 50 && pSpeed > 0.0) {
-            pAnimTimer = 0;
-            pFrame = 1 - pFrame;
-        };
-        pBlocked = false;
-        void
-    };
+            pAnimTimer = 0
+            pFrame = 1 - pFrame
+        }
+        pBlocked = false
+    }
+
+    func updateEnemyAi(int i, int dt, int eagleCX, int eagleCY) void {
+        let ecx = eX[i].int() + 16
+        let ecy = eY[i].int() + 16
+        let kind = eKind[i]
+
+        int bestMetric = MAP_W + MAP_H
+        int tx = eagleCX
+        int ty = eagleCY
+        if ((kind == 0 || kind == 3) && pState == T_ALIVE) {
+            let pcx = pX.int() + 16
+            let pcy = pY.int() + 16
+            let pm = iabs(pcx - ecx) + iabs(pcy - ecy)
+            if (pm < bestMetric) { bestMetric = pm; tx = pcx; ty = pcy }
+        }
+        if (iabs(eagleCX - ecx) + iabs(eagleCY - ecy) < bestMetric) {
+            tx = eagleCX
+            ty = eagleCY
+        }
+
+        eDirTimer[i] += dt
+        eSpeedTimer[i] += dt
+        eFireTimer[i] += dt
+
+        if (eDirTimer[i] > eKeepDirTime[i]) {
+            eDirTimer[i] = 0
+            eKeepDirTime[i] = rng.nextIntBound(800) + 100
+            let chaseProb = if kind == 0 then 0.8 else 0.5
+            if (randFloat() < chaseProb && tx > 0 && ty > 0) {
+                let dx = tx - ecx
+                let dy = ty - ecy
+                let preferMajor = randFloat() < 0.7
+                let hDir = if dx < 0 then D_LEFT else D_RIGHT
+                let vDir = if dy < 0 then D_UP else D_DOWN
+                if (iabs(dx) > iabs(dy)) {
+                    setEnemyDirection(i, if preferMajor then hDir else vDir)
+                } else {
+                    setEnemyDirection(i, if preferMajor then vDir else hDir)
+                }
+            } else {
+                setEnemyDirection(i, rng.nextIntBound(4))
+            }
+        }
+
+        if (eSpeedTimer[i] > eTryGoTime[i]) {
+            eSpeedTimer[i] = 0
+            eTryGoTime[i] = rng.nextIntBound(300)
+            eSpeed[i] = eMaxSpeed[i]
+        }
+
+        if (eFireTimer[i] > eReloadTime[i]) {
+            eFireTimer[i] = 0
+            bool wantShot = false
+            if (kind == 3) {
+                eReloadTime[i] = rng.nextIntBound(400)
+                let dx = tx - ecx
+                let dy = ty - ecy
+                let md = eMoveDir[i]
+                wantShot = eBlocked[i] ||
+                    (md == D_UP && dy < 0 && iabs(dx) < 32) ||
+                    (md == D_RIGHT && dx > 0 && iabs(dy) < 32) ||
+                    (md == D_DOWN && dy > 0 && iabs(dx) < 32) ||
+                    (md == D_LEFT && dx < 0 && iabs(dy) < 32)
+            } else {
+                eReloadTime[i] = rng.nextIntBound(if kind == 2 then 800 else 1000)
+                wantShot = true
+            }
+            if (wantShot && countBullets(i) < 1) {
+                let bSpd = if kind == 2 then BULLET_SPEED * 1.3 else BULLET_SPEED
+                spawnBullet(i, eX[i], eY[i], eDir[i], bSpd, false)
+            }
+        }
+    }
 
     func updateEnemies(int dt) void {
-        int eagleCX = 12 * TILE_SZ + 16;
-        int eagleCY = 24 * TILE_SZ + 16;
+        let eagleCX = 12 * TILE_SZ + 16
+        let eagleCY = 24 * TILE_SZ + 16
 
-        int i = 0;
-        while (i < MAX_ENEMIES) {
-            int st = eState[i];
+        for i in 0..MAX_ENEMIES {
+            let st = eState[i]
             if (st == T_CREATING) {
-                eAnimTimer[i] = eAnimTimer[i] + dt;
+                eAnimTimer[i] += dt
                 if (eAnimTimer[i] >= 100) {
-                    eAnimTimer[i] = 0;
-                    eFrame[i] = eFrame[i] + 1;
+                    eAnimTimer[i] = 0
+                    eFrame[i] += 1
                     if (eFrame[i] >= 10) {
-                        eFrame[i] = 0;
-                        eState[i] = T_ALIVE;
-                        eBlocked[i] = false;
-                    };
-                };
-                eBlocked[i] = false;
+                        eFrame[i] = 0
+                        eState[i] = T_ALIVE
+                        eBlocked[i] = false
+                    }
+                }
+                eBlocked[i] = false
             } else if (st == T_DESTROYED) {
-                eAnimTimer[i] = eAnimTimer[i] + dt;
+                eAnimTimer[i] += dt
                 if (eAnimTimer[i] >= 70) {
-                    eAnimTimer[i] = 0;
-                    eFrame[i] = eFrame[i] + 1;
-                    if (eFrame[i] >= 7) {
-                        eState[i] = T_INACTIVE;
-                    };
-                };
+                    eAnimTimer[i] = 0
+                    eFrame[i] += 1
+                    if (eFrame[i] >= 7) { eState[i] = T_INACTIVE }
+                }
             } else if (st == T_ALIVE) {
-                if (eFrozenTimer[i] > 0) {
-                    eFrozenTimer[i] = eFrozenTimer[i] - dt;
-                    if (eFrozenTimer[i] < 0) { eFrozenTimer[i] = 0; };
-                };
-                bool frozen = eFrozenTimer[i] > 0;
+                if (eFrozenTimer[i] > 0) { eFrozenTimer[i] = imax(0, eFrozenTimer[i] - dt) }
+                let frozen = eFrozenTimer[i] > 0
 
                 if (eOnIce[i]) {
-                    eSlipTimer[i] = eSlipTimer[i] + dt;
-                    if (eSlipTimer[i] >= SLIP_TIME) { eMoveDir[i] = eDir[i]; };
-                };
+                    eSlipTimer[i] += dt
+                    if (eSlipTimer[i] >= SLIP_TIME) { eMoveDir[i] = eDir[i] }
+                }
 
                 if (!eBlocked[i] && !frozen && eSpeed[i] > 0.0) {
-                    float dist = eSpeed[i] * dt.float();
-                    int md = eMoveDir[i];
-                    if (md == D_UP) { eY[i] = eY[i] - dist; }
-                    else if (md == D_RIGHT) { eX[i] = eX[i] + dist; }
-                    else if (md == D_DOWN) { eY[i] = eY[i] + dist; }
-                    else { eX[i] = eX[i] - dist; };
-                };
+                    let dist = eSpeed[i] * dt
+                    let md = eMoveDir[i]
+                    eX[i] += dirDx(md) * dist
+                    eY[i] += dirDy(md) * dist
+                }
 
-                int ecx = eX[i].int() + 16;
-                int ecy = eY[i].int() + 16;
-                int bestMetric = MAP_W + MAP_H;
-                int tx = eagleCX;
-                int ty = eagleCY;
-                int kind = eKind[i];
-                if ((kind == 0 || kind == 3) && pState == T_ALIVE) {
-                    int pcx = pX.int() + 16;
-                    int pcy = pY.int() + 16;
-                    int pm = iabs(pcx - ecx) + iabs(pcy - ecy);
-                    if (pm < bestMetric) {
-                        bestMetric = pm;
-                        tx = pcx;
-                        ty = pcy;
-                    };
-                };
-                int em = iabs(eagleCX - ecx) + iabs(eagleCY - ecy);
-                if (em < bestMetric) {
-                    tx = eagleCX;
-                    ty = eagleCY;
-                };
+                if (!frozen) { updateEnemyAi(i, dt, eagleCX, eagleCY) }
 
-                if (!frozen) {
-                    eDirTimer[i] = eDirTimer[i] + dt;
-                    eSpeedTimer[i] = eSpeedTimer[i] + dt;
-                    eFireTimer[i] = eFireTimer[i] + dt;
-
-                    if (eDirTimer[i] > eKeepDirTime[i]) {
-                        eDirTimer[i] = 0;
-                        eKeepDirTime[i] = rng.nextIntBound(800) + 100;
-                        float chaseProb = if (kind == 0) then 0.8 else 0.5;
-                        if (randFloat() < chaseProb && tx > 0 && ty > 0) {
-                            int dx = tx - ecx;
-                            int dy = ty - ecy;
-                            bool preferMajor = randFloat() < 0.7;
-                            int hDir = if (dx < 0) then D_LEFT else D_RIGHT;
-                            int vDir = if (dy < 0) then D_UP else D_DOWN;
-                            if (iabs(dx) > iabs(dy)) {
-                                setEnemyDirection(i, if (preferMajor) then hDir else vDir);
-                            } else {
-                                setEnemyDirection(i, if (preferMajor) then vDir else hDir);
-                            };
-                        } else {
-                            setEnemyDirection(i, rng.nextIntBound(4));
-                        };
-                    };
-
-                    if (eSpeedTimer[i] > eTryGoTime[i]) {
-                        eSpeedTimer[i] = 0;
-                        eTryGoTime[i] = rng.nextIntBound(300);
-                        eSpeed[i] = eMaxSpeed[i];
-                    };
-
-                    if (eFireTimer[i] > eReloadTime[i]) {
-                        eFireTimer[i] = 0;
-                        bool wantShot = false;
-                        if (kind == 3) {
-                            eReloadTime[i] = rng.nextIntBound(400);
-                            int dx = tx - ecx;
-                            int dy = ty - ecy;
-                            if (eBlocked[i]) { wantShot = true; }
-                            else {
-                                int md = eMoveDir[i];
-                                if (md == D_UP && dy < 0 && iabs(dx) < 32) { wantShot = true; }
-                                else if (md == D_RIGHT && dx > 0 && iabs(dy) < 32) { wantShot = true; }
-                                else if (md == D_DOWN && dy > 0 && iabs(dx) < 32) { wantShot = true; }
-                                else if (md == D_LEFT && dx < 0 && iabs(dy) < 32) { wantShot = true; };
-                            };
-                        } else if (kind == 2) {
-                            eReloadTime[i] = rng.nextIntBound(800);
-                            wantShot = true;
-                        } else {
-                            eReloadTime[i] = rng.nextIntBound(1000);
-                            wantShot = true;
-                        };
-                        if (wantShot && countBullets(i) < 1) {
-                            float bSpd = if (kind == 2) then (BULLET_SPEED * 1.3) else BULLET_SPEED;
-                            spawnBullet(i, eX[i], eY[i], eDir[i], bSpd, false);
-                        };
-                    };
-                };
-
-                eAnimTimer[i] = eAnimTimer[i] + dt;
+                eAnimTimer[i] += dt
                 if (eAnimTimer[i] >= 100 && eSpeed[i] > 0.0 && !frozen) {
-                    eAnimTimer[i] = 0;
-                    eFrame[i] = 1 - eFrame[i];
-                };
-                eBlocked[i] = false;
-            };
-            i = i + 1;
-        };
-        void
-    };
+                    eAnimTimer[i] = 0
+                    eFrame[i] = 1 - eFrame[i]
+                }
+                eBlocked[i] = false
+            }
+        }
+    }
 
     func updateBullets(int dt) void {
-        int i = 0;
-        while (i < MAX_BULLETS) {
-            if (bActive[i]) {
-                if (!bExploding[i]) {
-                    float dist = bSpeed[i] * dt.float();
-                    int d = bDir[i];
-                    if (d == D_UP) { bY[i] = bY[i] - dist; }
-                    else if (d == D_RIGHT) { bX[i] = bX[i] + dist; }
-                    else if (d == D_DOWN) { bY[i] = bY[i] + dist; }
-                    else { bX[i] = bX[i] - dist; };
-                } else {
-                    bAnimTimer[i] = bAnimTimer[i] + dt;
-                    if (bAnimTimer[i] > 40) {
-                        bAnimTimer[i] = 0;
-                        bFrame[i] = bFrame[i] + 1;
-                        if (bFrame[i] >= 5) {
-                            bActive[i] = false;
-                        };
-                    };
-                };
-            };
-            i = i + 1;
-        };
-        void
-    };
+        for i in 0..MAX_BULLETS {
+            if (!bActive[i]) { continue }
+            if (!bExploding[i]) {
+                let dist = bSpeed[i] * dt
+                let d = bDir[i]
+                bX[i] += dirDx(d) * dist
+                bY[i] += dirDy(d) * dist
+            } else {
+                bAnimTimer[i] += dt
+                if (bAnimTimer[i] > 40) {
+                    bAnimTimer[i] = 0
+                    bFrame[i] += 1
+                    if (bFrame[i] >= 5) { bActive[i] = false }
+                }
+            }
+        }
+    }
 
     func updateBonuses(int dt) void {
-        int i = 0;
-        while (i < MAX_BONUSES) {
-            if (bonActive[i]) {
-                bonTimer[i] = bonTimer[i] + dt;
-                if (bonTimer[i] > BONUS_SHOW_TIME) {
-                    bonActive[i] = false;
-                } else {
-                    int period = if (bonTimer[i] < (BONUS_SHOW_TIME * 3 / 4)) then BONUS_BLINK_TIME else (BONUS_BLINK_TIME / 2);
-                    bonShow[i] = ((bonTimer[i] / period) % 2) == 1;
-                };
-            };
-            i = i + 1;
-        };
-        void
-    };
+        for i in 0..MAX_BONUSES {
+            if (!bonActive[i]) { continue }
+            bonTimer[i] += dt
+            if (bonTimer[i] > BONUS_SHOW_TIME) {
+                bonActive[i] = false
+            } else {
+                let period = if bonTimer[i] < (BONUS_SHOW_TIME * 3 / 4) then BONUS_BLINK_TIME else BONUS_BLINK_TIME / 2
+                bonShow[i] = ((bonTimer[i] / period) % 2) == 1
+            }
+        }
+    }
 
     func updateStageEnv(int dt) void {
-        waterTimer = waterTimer + dt;
+        waterTimer += dt
         if (waterTimer > 350) {
-            waterTimer = 0;
-            waterFrame = 1 - waterFrame;
-        };
+            waterTimer = 0
+            waterFrame = 1 - waterFrame
+        }
 
         if (eagleState == EAGLE_DESTROYING) {
-            eagleAnimTimer = eagleAnimTimer + dt;
+            eagleAnimTimer += dt
             if (eagleAnimTimer > 100) {
-                eagleAnimTimer = 0;
-                eagleFrame = eagleFrame + 1;
+                eagleAnimTimer = 0
+                eagleFrame += 1
                 if (eagleFrame >= 7) {
-                    eagleState = EAGLE_FLAG;
-                    eagleFrame = 0;
-                };
-            };
-        };
+                    eagleState = EAGLE_FLAG
+                    eagleFrame = 0
+                }
+            }
+        }
 
         if (eagleProtected) {
-            eagleProtectTimer = eagleProtectTimer + dt;
+            eagleProtectTimer += dt
             if (eagleProtectTimer >= PROTECT_EAGLE_TIME) {
-                eagleProtected = false;
-                eagleProtectTimer = 0;
-                setEagleWalls(TILE_BRICK);
+                eagleProtected = false
+                eagleProtectTimer = 0
+                setEagleWalls(TILE_BRICK)
             } else if (eagleProtectTimer > PROTECT_EAGLE_TIME * 3 / 4) {
-                int want = if (((eagleProtectTimer / BONUS_BLINK_TIME) % 2) == 1) then TILE_BRICK else TILE_STONE;
-                if (want != eagleWallKind) { setEagleWalls(want); };
-            };
-        };
-        void
-    };
+                let want = if ((eagleProtectTimer / BONUS_BLINK_TIME) % 2) == 1 then TILE_BRICK else TILE_STONE
+                if (want != eagleWallKind) { setEagleWalls(want) }
+            }
+        }
+    }
 
     func updateScene(int dt) void {
-        checkAllCollisions(dt);
-        updateBullets(dt);
-        updateEnemies(dt);
-        updatePlayer(dt);
-        updateBonuses(dt);
-        updateStageEnv(dt);
-        trySpawnEnemy(dt);
+        checkAllCollisions(dt)
+        updateBullets(dt)
+        updateEnemies(dt)
+        updatePlayer(dt)
+        updateBonuses(dt)
+        updateStageEnv(dt)
+        trySpawnEnemy(dt)
 
         if (pState == T_CREATING || pState == T_DESTROYED || pState == T_INACTIVE) {
-            sounds.setEngine(ENG_SILENT);
-        } else if (pSpeed > 0.0) {
-            sounds.setEngine(ENG_MOVING);
+            sounds.setEngine(ENG_SILENT)
         } else {
-            sounds.setEngine(ENG_IDLE);
-        };
-        void
-    };
+            sounds.setEngine(if pSpeed > 0.0 then ENG_MOVING else ENG_IDLE)
+        }
+    }
 
     # ---- screen transitions ----------------------------------------------------------------
     func enterMenu() void {
-        appState = APP_MENU;
-        menuIndex = 0;
-        clearInputs();
-        sounds.stopAll();
-        sounds.play(SND_MENU_SELECT);
-        void
-    };
+        appState = APP_MENU
+        menuIndex = 0
+        clearInputs()
+        sounds.stopAll()
+        sounds.play(SND_MENU_SELECT)
+    }
 
     func enterStageSelect() void {
-        appState = APP_STAGE_SELECT;
-        clearInputs();
-        sounds.stopAll();
-        sounds.play(SND_MENU_SELECT);
-        void
-    };
+        appState = APP_STAGE_SELECT
+        clearInputs()
+        sounds.stopAll()
+        sounds.play(SND_MENU_SELECT)
+    }
 
     func beginStage(bool advancing) void {
-        appState = APP_GAME;
-        gameState = G_STARTING;
-        stateTimer = 0;
-        stageEndingGameOver = false;
-        clearInputs();
-        clearEntities();
-        loadStage(currentStage);
+        appState = APP_GAME
+        gameState = G_STARTING
+        stateTimer = 0
+        stageEndingGameOver = false
+        clearInputs()
+        clearEntities()
+        loadStage(currentStage)
 
-        enemiesToKill = ENEMIES_TOTAL;
-        enemySpawnTimer = 0;
-        enemySpawnSlot = 0;
+        enemiesToKill = ENEMIES_TOTAL
+        enemySpawnTimer = 0
+        enemySpawnSlot = 0
 
         if (advancing) {
-            if (pLives == 0) { pLives = 2; }
-            else { pLives = pLives + 1; };
-        };
-        spawnPlayer(false);
-        sounds.play(SND_STAGE_START);
-        void
-    };
+            pLives = if pLives == 0 then 2 else pLives + 1
+        }
+        spawnPlayer(false)
+        sounds.play(SND_STAGE_START)
+    }
 
     func startNewGame(int stageNum) void {
-        currentStage = stageNum;
-        pLives = 10;
-        pStars = 0;
-        pScore = 0;
-        pBulletMax = PLAYER_BULLET_BASE;
-        pMaxSpeed = TANK_SPEED;
-        pHasBoat = false;
-        beginStage(false);
-        void
-    };
+        currentStage = stageNum
+        pLives = 10
+        pStars = 0
+        pScore = 0
+        pBulletMax = PLAYER_BULLET_BASE
+        pMaxSpeed = TANK_SPEED
+        pHasBoat = false
+        beginStage(false)
+    }
 
     func enterScores(bool isGameOver) void {
-        appState = APP_SCORES;
-        scoreState = S_COUNTING;
-        stageEndingGameOver = isGameOver;
-        scoreCounter = 0;
-        scoreTickTimer = 0;
-        stateTimer = 0;
-        sounds.stopAll();
-        void
-    };
+        appState = APP_SCORES
+        scoreState = S_COUNTING
+        stageEndingGameOver = isGameOver
+        scoreCounter = 0
+        scoreTickTimer = 0
+        stateTimer = 0
+        sounds.stopAll()
+    }
 
     func advanceAfterScores() void {
         if (stageEndingGameOver) {
-            enterMenu();
+            enterMenu()
         } else {
-            currentStage = currentStage + 1;
-            beginStage(true);
-        };
-        void
-    };
+            currentStage += 1
+            beginStage(true)
+        }
+    }
 
     func finishScoresIdle() void {
         if (stageEndingGameOver && pScore > 0 && pScore > highScore) {
-            highScore = pScore;
-            scoreState = S_HIGHSCORE;
-            stateTimer = 0;
-            sounds.play(SND_HIGHSCORE);
-            return;
-        };
-        advanceAfterScores();
-        void
-    };
+            highScore = pScore
+            scoreState = S_HIGHSCORE
+            stateTimer = 0
+            sounds.play(SND_HIGHSCORE)
+            return
+        }
+        advanceAfterScores()
+    }
 
     # ---- input actions from UI -------------------------------------------------------------
     func confirmAction() void {
         if (appState == APP_MENU) {
-            if (menuIndex == 0) {
-                enterStageSelect();
-            } else {
-                wantExit = true;
-            };
+            if (menuIndex == 0) { enterStageSelect() } else { wantExit = true }
         } else if (appState == APP_STAGE_SELECT) {
-            startNewGame(selectedStage);
+            startNewGame(selectedStage)
         } else if (appState == APP_GAME && gameState == G_PAUSE) {
-            gameState = G_PLAYING;
+            gameState = G_PLAYING
         } else if (appState == APP_SCORES) {
             if (scoreState == S_COUNTING) {
-                scoreCounter = pScore;
-                scoreState = S_IDLE;
-                stateTimer = 0;
+                scoreCounter = pScore
+                scoreState = S_IDLE
+                stateTimer = 0
             } else if (scoreState == S_IDLE) {
-                finishScoresIdle();
+                finishScoresIdle()
             } else if (scoreState == S_HIGHSCORE) {
-                advanceAfterScores();
-            };
-        };
-        void
-    };
+                advanceAfterScores()
+            }
+        }
+    }
 
     func setDirInput(int dir, bool pressed) void {
-        if (dir == D_UP) { inUp = pressed; }
-        else if (dir == D_DOWN) { inDown = pressed; }
-        else if (dir == D_LEFT) { inLeft = pressed; }
-        else if (dir == D_RIGHT) { inRight = pressed; };
-        if (pressed) {
-            lastDir = dir;
-            if (appState == APP_MENU) {
-                if (dir == D_UP || dir == D_DOWN) {
-                    menuIndex = if (menuIndex == 0) then 1 else 0;
-                    sounds.play(SND_MENU_SELECT);
-                };
-            } else if (appState == APP_STAGE_SELECT) {
-                if (dir == D_LEFT || dir == D_UP) {
-                    selectedStage = selectedStage - 1;
-                    if (selectedStage < 1) { selectedStage = STAGES_COUNT; };
-                    sounds.play(SND_MENU_SELECT);
-                } else {
-                    selectedStage = selectedStage + 1;
-                    if (selectedStage > STAGES_COUNT) { selectedStage = 1; };
-                    sounds.play(SND_MENU_SELECT);
-                };
-            };
-        };
-        void
-    };
+        if (dir == D_UP)         { inUp = pressed }
+        else if (dir == D_DOWN)  { inDown = pressed }
+        else if (dir == D_LEFT)  { inLeft = pressed }
+        else if (dir == D_RIGHT) { inRight = pressed }
+        if (!pressed) { return }
+
+        lastDir = dir
+        if (appState == APP_MENU) {
+            if (dir == D_UP || dir == D_DOWN) {
+                menuIndex = 1 - menuIndex
+                sounds.play(SND_MENU_SELECT)
+            }
+        } else if (appState == APP_STAGE_SELECT) {
+            if (dir == D_LEFT || dir == D_UP) {
+                selectedStage = if selectedStage <= 1 then STAGES_COUNT else selectedStage - 1
+            } else {
+                selectedStage = if selectedStage >= STAGES_COUNT then 1 else selectedStage + 1
+            }
+            sounds.play(SND_MENU_SELECT)
+        }
+    }
 
     func setFireInput(bool pressed) void {
-        inFire = pressed;
-        if (pressed) {
-            confirmAction();
-        };
-        void
-    };
+        inFire = pressed
+        if (pressed) { confirmAction() }
+    }
 
     func selectMenuItem(int idx) void {
-        if (appState != APP_MENU) { return; };
+        if (appState != APP_MENU) { return }
         if (menuIndex == idx) {
-            confirmAction();
+            confirmAction()
         } else {
-            menuIndex = idx;
-            sounds.play(SND_MENU_SELECT);
-        };
-        void
-    };
+            menuIndex = idx
+            sounds.play(SND_MENU_SELECT)
+        }
+    }
 
     func togglePause() void {
-        if (appState != APP_GAME) { return; };
+        if (appState != APP_GAME) { return }
         if (gameState == G_PLAYING) {
-            gameState = G_PAUSE;
-            clearInputs();
-            sounds.play(SND_PAUSE);
+            gameState = G_PAUSE
+            clearInputs()
+            sounds.play(SND_PAUSE)
         } else if (gameState == G_PAUSE) {
-            gameState = G_PLAYING;
-        };
-        void
-    };
+            gameState = G_PLAYING
+        }
+    }
 
     func skipToNextStage() void {
-        if (appState != APP_GAME) { return; };
-        if (gameState == G_PLAYING || gameState == G_STARTING) {
-            enterScores(false);
-        };
-        void
-    };
+        if (appState == APP_GAME && (gameState == G_PLAYING || gameState == G_STARTING)) {
+            enterScores(false)
+        }
+    }
 
     func init() void {
-        enterMenu();
-        void
-    };
+        enterMenu()
+    }
 
     # ---- master tick (dt in ms, clamped like game.cpp) -------------------------------------
     func update(int rawDt) void {
-        int dt = rawDt;
-        if (dt <= 0) { return; };
-        if (dt > 40) { dt = 40; };
+        if (rawDt <= 0) { return }
+        let dt = imin(rawDt, 40)
 
-        previewAnimTimer = previewAnimTimer + dt;
+        previewAnimTimer += dt
         if (previewAnimTimer >= 25) {
-            previewAnimTimer = 0;
-            previewFrame = 1 - previewFrame;
-        };
+            previewAnimTimer = 0
+            previewFrame = 1 - previewFrame
+        }
 
-        if (appState == APP_MENU || appState == APP_STAGE_SELECT) {
-            return;
-        };
+        if (appState == APP_MENU || appState == APP_STAGE_SELECT) { return }
 
         if (appState == APP_GAME) {
             if (gameState == G_STARTING) {
-                stateTimer = stateTimer + dt;
+                stateTimer += dt
                 if (stateTimer > STAGE_START_TIME) {
-                    gameState = G_PLAYING;
-                    stateTimer = 0;
-                };
+                    gameState = G_PLAYING
+                    stateTimer = 0
+                }
             } else if (gameState == G_PLAYING) {
-                updateScene(dt);
+                updateScene(dt)
                 if (enemiesToKill <= 0 && activeEnemyCount() == 0) {
-                    gameState = G_STAGE_ENDING;
-                    stateTimer = 0;
+                    gameState = G_STAGE_ENDING
+                    stateTimer = 0
                 } else if (pState == T_INACTIVE && pLives == 0) {
-                    triggerGameOver();
-                };
+                    triggerGameOver()
+                }
             } else if (gameState == G_STAGE_ENDING) {
-                updateScene(dt);
-                stateTimer = stateTimer + dt;
-                if (stateTimer > STAGE_END_TIME) {
-                    enterScores(false);
-                };
+                updateScene(dt)
+                stateTimer += dt
+                if (stateTimer > STAGE_END_TIME) { enterScores(false) }
             } else if (gameState == G_GAME_OVER) {
-                updateStageEnv(dt);
-                gameOverY = gameOverY - GAMEOVER_SPEED * dt.float();
-                if (gameOverY < 10.0) {
-                    enterScores(true);
-                };
-            };
-            return;
-        };
+                updateStageEnv(dt)
+                gameOverY -= GAMEOVER_SPEED * dt
+                if (gameOverY < 10.0) { enterScores(true) }
+            }
+            return
+        }
 
         if (appState == APP_SCORES) {
             if (scoreState == S_COUNTING) {
-                scoreTickTimer = scoreTickTimer + dt;
+                scoreTickTimer += dt
                 if (scoreTickTimer > SCORE_COUNT_TIME) {
-                    if (scoreCounter < 10) { scoreCounter = scoreCounter + 1; }
-                    else if (scoreCounter < 100) { scoreCounter = scoreCounter + 10; }
-                    else if (scoreCounter < 1000) { scoreCounter = scoreCounter + 100; }
-                    else if (scoreCounter < 10000) { scoreCounter = scoreCounter + 1000; }
-                    else { scoreCounter = scoreCounter + 10000; };
-                    sounds.play(SND_SCORE_TICK);
-                    scoreTickTimer = 0;
-                };
+                    let step = if scoreCounter < 10 then 1
+                        else if scoreCounter < 100 then 10
+                        else if scoreCounter < 1000 then 100
+                        else if scoreCounter < 10000 then 1000
+                        else 10000
+                    scoreCounter += step
+                    sounds.play(SND_SCORE_TICK)
+                    scoreTickTimer = 0
+                }
                 if (scoreCounter >= pScore) {
-                    scoreCounter = pScore;
-                    scoreState = S_IDLE;
-                    stateTimer = 0;
-                };
+                    scoreCounter = pScore
+                    scoreState = S_IDLE
+                    stateTimer = 0
+                }
             } else if (scoreState == S_IDLE) {
-                stateTimer = stateTimer + dt;
-                if (stateTimer > SCORE_IDLE_TIME) {
-                    finishScoresIdle();
-                };
+                stateTimer += dt
+                if (stateTimer > SCORE_IDLE_TIME) { finishScoresIdle() }
             } else if (scoreState == S_HIGHSCORE) {
-                stateTimer = stateTimer + dt;
-                if (stateTimer > HIGHSCORE_TIME) {
-                    advanceAfterScores();
-                };
-            };
-        };
-        void
-    };
-};
+                stateTimer += dt
+                if (stateTimer > HIGHSCORE_TIME) { advanceAfterScores() }
+            }
+        }
+    }
+}
