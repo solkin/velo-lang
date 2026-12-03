@@ -33,7 +33,7 @@ let EAGLE_ALIVE = 0
 let EAGLE_DESTROYING = 1
 let EAGLE_FLAG = 2
 
-# ---- bonus types (matching texture.png order 0..7) -----------------------------------------
+# ---- bonus types (matching texture.webp order 0..7) ----------------------------------------
 let B_GRENADE = 0
 let B_HELMET = 1
 let B_CLOCK = 2

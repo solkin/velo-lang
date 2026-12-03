@@ -14,21 +14,21 @@ Random rng = new Random(time.unix())
 FlappyEngine eng = new FlappyEngine(rng)
 
 # ---- bundled sprites & retro SFX -----------------------------------------------------------
-Bitmap skyBmp = ui.bitmap(assets.readBytes("images/sky.png"))
-Bitmap landBmp = ui.bitmap(assets.readBytes("images/land.png"))
-Bitmap birdSheet = ui.bitmap(assets.readBytes("images/bird.png"))
+Bitmap skyBmp = ui.bitmap(assets.readBytes("images/sky.webp"))
+Bitmap landBmp = ui.bitmap(assets.readBytes("images/land.webp"))
+Bitmap birdSheet = ui.bitmap(assets.readBytes("images/bird.webp"))
 array[Bitmap] birdFrames = new array[Bitmap]{
     birdSheet.slice(0, 0, 34, 24),
     birdSheet.slice(0, 24, 34, 24),
     birdSheet.slice(0, 48, 34, 24),
     birdSheet.slice(0, 72, 34, 24)
 }
-Bitmap pipeBmp = ui.bitmap(assets.readBytes("images/pipe.png"))
-Bitmap pipeUpBmp = ui.bitmap(assets.readBytes("images/pipe-up.png"))
-Bitmap pipeDownBmp = ui.bitmap(assets.readBytes("images/pipe-down.png"))
-Bitmap scoreBoardBmp = ui.bitmap(assets.readBytes("images/scoreboard.png"))
-Bitmap replayBmp = ui.bitmap(assets.readBytes("images/replay.png"))
-Bitmap splashBmp = ui.bitmap(assets.readBytes("images/splash.png"))
+Bitmap pipeBmp = ui.bitmap(assets.readBytes("images/pipe.webp"))
+Bitmap pipeUpBmp = ui.bitmap(assets.readBytes("images/pipe-up.webp"))
+Bitmap pipeDownBmp = ui.bitmap(assets.readBytes("images/pipe-down.webp"))
+Bitmap scoreBoardBmp = ui.bitmap(assets.readBytes("images/scoreboard.webp"))
+Bitmap replayBmp = ui.bitmap(assets.readBytes("images/replay.webp"))
+Bitmap splashBmp = ui.bitmap(assets.readBytes("images/splash.webp"))
 
 Sound sfxFlap = audio.sound(assets.readBytes("sfx/flap.wav"))
 Sound sfxPoint = audio.sound(assets.readBytes("sfx/point.wav"))

@@ -1,4 +1,4 @@
-# Tanks — bundled spritesheet slices (`texture.png`) and original OGG sound bank.
+# Tanks — bundled spritesheet slices (`texture.webp`) and original OGG sound bank.
 #
 # All sprite rectangles match `spriteconfig.cpp` from Tanks-master 1-for-1:
 #   - Enemies (A/B/C/D): 4 types × 5 variants (0=bonus red, 1..4=armor) × 4 dirs × 2 frames
@@ -15,7 +15,7 @@ func clampRange(int v, int lo, int hi) int {
 }
 
 class SpriteBank(Ui ui, Assets assets) {
-    Bitmap sheet = ui.bitmap(assets.readBytes("textures/texture.png"))
+    Bitmap sheet = ui.bitmap(assets.readBytes("textures/texture.webp"))
 
     array[Bitmap] enemy = new array[Bitmap](160)
     array[Bitmap] player = new array[Bitmap](32)

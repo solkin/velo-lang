@@ -1,7 +1,7 @@
 # Tanks — Battle City retro arcade shell on Velo's `.bag` bundle (`Assets` + `Bitmap` + `Audio`).
 #
 # Renders the exact 464 × 416 virtual frame (416 × 416 map + 48 × 416 right status panel)
-# using pixel-art slices from `textures/texture.png`, all 35 original stages and 22 OGG sounds,
+# using pixel-art slices from `textures/texture.webp`, all 35 original stages and 22 OGG sounds,
 # paired with an ergonomic mobile D-pad + FIRE arcade layout.
 
 import "engine"

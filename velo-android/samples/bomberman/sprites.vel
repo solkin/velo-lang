@@ -1,10 +1,10 @@
-# Bomberman — classic NES 16×16 spritesheet slices (`classic.png`) and audio bank.
+# Bomberman — classic NES 16×16 spritesheet slices (`classic.webp`) and audio bank.
 #
-# Coordinates match `Sprite.java` from bomberman-main 1-for-1 (16×16 tile grid on 256×256 PNG,
+# Coordinates match `Sprite.java` from bomberman-main 1-for-1 (16×16 tile grid on 256×256 WebP,
 # with `#FF00FF` color-key pre-converted to true alpha transparency).
 
 class SpriteBank(Ui ui, Assets assets) {
-    Bitmap sheet = ui.bitmap(assets.readBytes("textures/classic.png"))
+    Bitmap sheet = ui.bitmap(assets.readBytes("textures/classic.webp"))
 
     Bitmap grass = sheet.slice(96, 0, 16, 16)
     Bitmap wall = sheet.slice(80, 0, 16, 16)
@@ -102,13 +102,13 @@ class SoundBank(Audio audio, Assets assets) {
     bool sfxOn = true
     bool bgmOn = true
 
-    Sound bgm = audio.music(assets.readBytes("sounds/music.m4a")).volume(45).loop(true)
-    Sound sPlace = audio.sound(assets.readBytes("sounds/placeBomb.wav")).volume(75)
-    Sound sExplode = audio.sound(assets.readBytes("sounds/explode.wav")).volume(85)
-    Sound sItem = audio.sound(assets.readBytes("sounds/getItem.wav")).volume(85)
-    Sound sMobDead = audio.sound(assets.readBytes("sounds/mobDead.wav")).volume(80)
-    Sound sPlayerDead = audio.sound(assets.readBytes("sounds/playerDead.wav")).volume(90)
-    Sound sClear = audio.sound(assets.readBytes("sounds/clearLevel.wav")).volume(95)
+    Sound bgm = audio.music(assets.readBytes("sounds/music.ogg")).volume(45).loop(true)
+    Sound sPlace = audio.sound(assets.readBytes("sounds/placeBomb.ogg")).volume(75)
+    Sound sExplode = audio.sound(assets.readBytes("sounds/explode.ogg")).volume(85)
+    Sound sItem = audio.sound(assets.readBytes("sounds/getItem.ogg")).volume(85)
+    Sound sMobDead = audio.sound(assets.readBytes("sounds/mobDead.ogg")).volume(80)
+    Sound sPlayerDead = audio.sound(assets.readBytes("sounds/playerDead.ogg")).volume(90)
+    Sound sClear = audio.sound(assets.readBytes("sounds/clearLevel.ogg")).volume(95)
 
     func startMusic() void {
         if (bgmOn) { bgm.play() }

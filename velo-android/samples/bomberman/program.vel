@@ -1,7 +1,7 @@
 # Bomberman — classic NES pixel-art shell on Velo's `.bag` bundle (`Assets` + `Bitmap` + `Audio`).
 #
 # Renders the 31 × 13 classic arena through a smooth horizontally-scrolling 15 × 13 (240 × 208)
-# viewport using `classic.png` sprites, all 5 levels, 7 enemy types, 6 power-ups,
+# viewport using `classic.webp` sprites, all 5 levels, 7 enemy types, 6 power-ups,
 # chain-detonating bombs, brick crumble animations and retro music + SFX.
 
 import "engine"
@@ -204,7 +204,7 @@ func drawWorld() void {
     }
 
     # 5. Bomberman (alive or 3-frame death animation)
-    # Walk sprites in classic.png are 12px wide, left-aligned (padL=0, padR=4), so shift +2px
+    # Walk sprites in classic.webp are 12px wide, left-aligned (padL=0, padR=4), so shift +2px
     # to centre Bomberman symmetrically inside his 16×16 tile against both left and right walls.
     let px = eng.pX.int()
     let py = eng.pY.int()
