@@ -506,9 +506,15 @@ object BagWriter {
      * Never follows directory symlinks and rejects any symlink whose target escapes [dir]'s
      * canonical root (matching [DirAssetStore]'s security boundary). If [exclude] is provided,
      * any file resolving to the same canonical path (e.g., an output `.bag` placed inside `assets/`)
-     * is skipped rather than packed into itself.
+     * is skipped rather than packed into itself. [include] receives each normalized relative POSIX
+     * path under [dir] and may return `false` to omit entries (e.g. OS metadata files).
      */
-    fun collectDirectory(dir: File, prefix: String = "", exclude: File? = null): List<BagInput> {
+    fun collectDirectory(
+        dir: File,
+        prefix: String = "",
+        exclude: File? = null,
+        include: (relativePath: String) -> Boolean = { true },
+    ): List<BagInput> {
         if (!dir.isDirectory) return emptyList()
         val canonicalRoot = dir.canonicalFile
         val rootPath = canonicalRoot.toPath()
@@ -520,6 +526,7 @@ object BagWriter {
                 val p = iter.next()
                 if (p == rootPath) continue
                 val rel = rootPath.relativize(p).toString().replace(File.separatorChar, '/')
+                if (!include(rel)) continue
                 val canonicalTarget = validateInputFile(p, canonicalRoot, rel) ?: continue
                 if (excludeCanonical != null && canonicalTarget == excludeCanonical) continue
                 val fullPath = if (prefix.isEmpty()) rel else "$prefix$rel"

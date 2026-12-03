@@ -441,4 +441,56 @@ class BagTest {
             project.deleteRecursively()
         }
     }
+
+    @Test
+    fun collectDirectoryAppliesIncludeFilter() {
+        val dir = Files.createTempDirectory("velo-bag-filter").toFile()
+        try {
+            File(dir, "sub").mkdirs()
+            File(dir, "keep.txt").writeText("yes")
+            File(dir, "skip.tmp").writeText("no")
+            File(dir, "sub/keep2.txt").writeText("yes2")
+            File(dir, "sub/skip2.tmp").writeText("no2")
+
+            val collected = BagWriter.collectDirectory(
+                dir = dir,
+                prefix = VeloBundle.ASSETS_PREFIX,
+                include = { !it.endsWith(".tmp") },
+            ).map { it.path }.sorted()
+
+            assertEquals(listOf("assets/keep.txt", "assets/sub/keep2.txt"), collected)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun packSkipsOsMetadataFilesInAssets() {
+        val project = Files.createTempDirectory("velo-bag-os-junk").toFile()
+        val assets = File(project, "assets").apply { mkdirs() }
+        try {
+            File(assets, "textures").mkdirs()
+            File(assets, "__MACOSX/textures").mkdirs()
+            File(assets, ".DS_Store").writeBytes(byteArrayOf(1, 2, 3))
+            File(assets, "textures/.DS_Store").writeBytes(byteArrayOf(4, 5, 6))
+            File(assets, "textures/._hero.webp").writeBytes(byteArrayOf(7, 8))
+            File(assets, "Thumbs.db").writeBytes(byteArrayOf(9))
+            File(assets, "textures/Desktop.ini").writeText("[.ShellClassInfo]")
+            File(assets, "__MACOSX/textures/hero.webp").writeBytes(byteArrayOf(10))
+            File(assets, "textures/hero.webp").writeBytes(byteArrayOf(11, 12))
+            File(assets, ".keep").writeText("ok")
+
+            val outBag = File(project, "out.bag")
+            VeloBundle.pack(SerializedProgram(emptyList(), emptyList()), project, outBag)
+
+            BagReader.open(outBag).use { bag ->
+                assertEquals(
+                    listOf("assets/.keep", "assets/textures/hero.webp", "main.vbc"),
+                    bag.entries.map { it.path },
+                )
+            }
+        } finally {
+            project.deleteRecursively()
+        }
+    }
 }

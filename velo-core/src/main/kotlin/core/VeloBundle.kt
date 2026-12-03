@@ -7,6 +7,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.util.Locale
 
 /**
  * Velo package conventions layered on top of the generic `.bag` archive ([BagReader]/[BagWriter]).
@@ -20,6 +21,29 @@ object VeloBundle {
     const val ENTRY_MAIN: String = "main.vbc"
     const val ENTRY_META: String = "meta.json"
     const val ASSETS_PREFIX: String = "assets/"
+
+    private val IGNORED_ASSET_SEGMENTS: Set<String> = setOf(
+        ".ds_store",
+        "thumbs.db",
+        "desktop.ini",
+        "__macosx",
+    )
+
+    /** True if any segment of [relativePath] is an OS/file-manager metadata artifact. */
+    fun isIgnoredAsset(relativePath: String): Boolean {
+        var start = 0
+        while (start <= relativePath.length) {
+            val slash = relativePath.indexOf('/', start)
+            val end = if (slash < 0) relativePath.length else slash
+            val seg = relativePath.substring(start, end)
+            if (seg.startsWith("._") || seg.lowercase(Locale.ROOT) in IGNORED_ASSET_SEGMENTS) {
+                return true
+            }
+            if (slash < 0) break
+            start = slash + 1
+        }
+        return false
+    }
 
     /**
      * Pack a compiled [program] as `main.vbc` together with optional sibling `meta.json`
@@ -45,7 +69,14 @@ object VeloBundle {
         if (Files.exists(assetsPath, LinkOption.NOFOLLOW_LINKS)) {
             BagWriter.validateInputFile(assetsPath, canonicalSource, "assets")
         }
-        entries.addAll(BagWriter.collectDirectory(assetsDir, ASSETS_PREFIX, exclude = outFile))
+        entries.addAll(
+            BagWriter.collectDirectory(
+                dir = assetsDir,
+                prefix = ASSETS_PREFIX,
+                exclude = outFile,
+                include = { !isIgnoredAsset(it) },
+            ),
+        )
         BagWriter.write(entries, outFile)
     }
 
